@@ -1,12 +1,24 @@
 #include <stdlib.h>
+#include <wlr/types/wlr_layer_shell_v1.h>
 #include <wlr/types/wlr_server_decoration.h>
 #include "akasha.h"
 
 struct akasha_popup {
+	struct akasha_server *server;
 	struct wlr_xdg_popup *xdg_popup;
 	struct wl_listener commit;
+	struct wl_listener reposition;
 	struct wl_listener destroy;
 };
+
+static void decoration_detach(struct akasha_view *view) {
+	if (!view->decoration) {
+		return;
+	}
+	wl_list_remove(&view->decoration_request_mode.link);
+	wl_list_remove(&view->decoration_destroy.link);
+	view->decoration = NULL;
+}
 
 static void handle_map(struct wl_listener *listener, void *data) {
 	struct akasha_view *view = wl_container_of(listener, view, map);
@@ -75,6 +87,9 @@ static void handle_destroy(struct wl_listener *listener, void *data) {
 	wl_list_remove(&view->set_app_id.link);
 	wl_list_remove(&view->set_title.link);
 	wl_list_remove(&view->set_parent.link);
+	/* When the toplevel goes first (client crash, kill), wlroots destroys the
+	 * decoration after this, from its own listener */
+	decoration_detach(view);
 	free(view->name);
 	free(view->custom_name);
 	free(view);
@@ -127,9 +142,7 @@ static void handle_decoration_request_mode(struct wl_listener *listener, void *d
 
 static void handle_decoration_destroy(struct wl_listener *listener, void *data) {
 	struct akasha_view *view = wl_container_of(listener, view, decoration_destroy);
-	wl_list_remove(&view->decoration_request_mode.link);
-	wl_list_remove(&view->decoration_destroy.link);
-	view->decoration = NULL;
+	decoration_detach(view);
 }
 
 static void handle_new_decoration(struct wl_listener *listener, void *data) {
@@ -146,37 +159,94 @@ static void handle_new_decoration(struct wl_listener *listener, void *data) {
 	handle_decoration_request_mode(&view->decoration_request_mode, decoration);
 }
 
+/* Keeps a popup (menu, tooltip) on the output its toplevel or layer surface is
+ * on, using the flip/slide/resize rules the client gave its positioner */
+static void popup_unconstrain(struct akasha_popup *popup) {
+	struct akasha_server *server = popup->server;
+	struct wlr_surface *root = popup->xdg_popup->parent;
+	struct wlr_xdg_surface *xs;
+	while ((xs = root ? wlr_xdg_surface_try_from_wlr_surface(root) : NULL) &&
+			xs->role == WLR_XDG_SURFACE_ROLE_POPUP && xs->popup) {
+		root = xs->popup->parent;
+	}
+	struct wlr_scene_tree *tree = NULL;
+	struct wlr_box geo = { 0 };
+	if (xs) {
+		tree = xs->data;
+		geo = xs->geometry;
+	} else if (root) {
+		struct wlr_layer_surface_v1 *ls = wlr_layer_surface_v1_try_from_wlr_surface(root);
+		if (ls) {
+			tree = ls->data;
+			geo = (struct wlr_box){ 0, 0, root->current.width, root->current.height };
+		}
+	}
+	if (!tree) {
+		return;
+	}
+	/* The box is in the root surface's coordinates; its scene node sits at its origin */
+	int rx, ry;
+	wlr_scene_node_coords(&tree->node, &rx, &ry);
+	double cx = rx + geo.x + geo.width / 2.0, cy = ry + geo.y + geo.height / 2.0;
+	struct wlr_output *wo = wlr_output_layout_output_at(server->output_layout, cx, cy);
+	if (!wo) {
+		double nx, ny;
+		wlr_output_layout_closest_point(server->output_layout, NULL, cx, cy, &nx, &ny);
+		wo = wlr_output_layout_output_at(server->output_layout, nx, ny);
+	}
+	if (!wo) {
+		return;
+	}
+	struct wlr_box box;
+	wlr_output_layout_get_box(server->output_layout, wo, &box);
+	box.x -= rx;
+	box.y -= ry;
+	wlr_xdg_popup_unconstrain_from_box(popup->xdg_popup, &box);
+}
+
 static void handle_popup_commit(struct wl_listener *listener, void *data) {
 	struct akasha_popup *popup = wl_container_of(listener, popup, commit);
 	if (popup->xdg_popup->base->initial_commit) {
+		popup_unconstrain(popup);
 		wlr_xdg_surface_schedule_configure(popup->xdg_popup->base);
 	}
+}
+
+static void handle_popup_reposition(struct wl_listener *listener, void *data) {
+	struct akasha_popup *popup = wl_container_of(listener, popup, reposition);
+	popup_unconstrain(popup);
 }
 
 static void handle_popup_destroy(struct wl_listener *listener, void *data) {
 	struct akasha_popup *popup = wl_container_of(listener, popup, destroy);
 	wl_list_remove(&popup->commit.link);
+	wl_list_remove(&popup->reposition.link);
 	wl_list_remove(&popup->destroy.link);
 	free(popup);
 }
 
-void popup_create(struct wlr_xdg_popup *xdg_popup, struct wlr_scene_tree *parent_tree) {
+void popup_create(struct akasha_server *server, struct wlr_xdg_popup *xdg_popup,
+		struct wlr_scene_tree *parent_tree) {
 	struct akasha_popup *popup = calloc(1, sizeof(*popup));
+	popup->server = server;
 	popup->xdg_popup = xdg_popup;
 	xdg_popup->base->data = wlr_scene_xdg_surface_create(parent_tree, xdg_popup->base);
 
 	popup->commit.notify = handle_popup_commit;
 	wl_signal_add(&xdg_popup->base->surface->events.commit, &popup->commit);
+	popup->reposition.notify = handle_popup_reposition;
+	wl_signal_add(&xdg_popup->events.reposition, &popup->reposition);
 	popup->destroy.notify = handle_popup_destroy;
 	wl_signal_add(&xdg_popup->events.destroy, &popup->destroy);
 }
 
 static void handle_new_popup(struct wl_listener *listener, void *data) {
+	struct akasha_server *server = wl_container_of(listener, server, new_xdg_popup);
 	struct wlr_xdg_popup *xdg_popup = data;
 	struct wlr_xdg_surface *parent = xdg_popup->parent ?
 		wlr_xdg_surface_try_from_wlr_surface(xdg_popup->parent) : NULL;
 	if (parent) {
-		popup_create(xdg_popup, parent->data);
+		popup_create(server, xdg_popup, parent->data);
 	}
 }
 

@@ -154,6 +154,9 @@ int main(int argc, char *argv[]) {
 		usage(argv[0]);
 		return 1;
 	}
+	/* Writing to a client that hung up (IPC, Xwayland) must fail with EPIPE,
+	 * not kill the whole session. Children get the default back. */
+	signal(SIGPIPE, SIG_IGN);
 	wlr_log_init(log_level, NULL);
 	config_load(&server);
 

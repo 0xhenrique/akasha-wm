@@ -9,11 +9,13 @@
 #include <unistd.h>
 #include "akasha.h"
 
-/* akasha blocks some signals for its signalfd so children shouldn't inherit that */
+/* akasha blocks some signals for its signalfd and ignores SIGPIPE, so
+ * children shouldn't inherit that (ignored signals survive exec) */
 void child_reset_signals(void) {
 	sigset_t set;
 	sigemptyset(&set);
 	sigprocmask(SIG_SETMASK, &set, NULL);
+	signal(SIGPIPE, SIG_DFL);
 }
 
 static time_t now_sec(void) {

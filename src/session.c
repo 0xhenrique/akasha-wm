@@ -1,6 +1,7 @@
 #include <stdlib.h>
 #include <wlr/types/wlr_cursor_shape_v1.h>
 #include <wlr/types/wlr_data_control_v1.h>
+#include <wlr/types/wlr_data_device.h>
 #include <wlr/types/wlr_ext_data_control_v1.h>
 #include <wlr/types/wlr_ext_image_capture_source_v1.h>
 #include <wlr/types/wlr_ext_image_copy_capture_v1.h>
@@ -60,6 +61,20 @@ void session_lock_arrange(struct akasha_server *server) {
 	}
 }
 
+/* Keyboard to a mapped lock surface; nobody gets it if none is mapped */
+void session_lock_refocus(struct akasha_server *server) {
+	if (server->lock) {
+		struct wlr_session_lock_surface_v1 *ls;
+		wl_list_for_each(ls, &server->lock->surfaces, link) {
+			if (ls->data && ls->surface->mapped) {
+				lock_focus(server, ls->surface);
+				return;
+			}
+		}
+	}
+	wlr_seat_keyboard_notify_clear_focus(server->seat);
+}
+
 static void handle_lock_surface_map(struct wl_listener *listener, void *data) {
 	struct lock_surface *s = wl_container_of(listener, s, map);
 	struct wlr_surface *focused = s->server->seat->keyboard_state.focused_surface;
@@ -76,14 +91,8 @@ static void handle_lock_surface_destroy(struct wl_listener *listener, void *data
 	s->lock_surface->data = NULL;
 	free(s);
 
-	if (server->locked && server->lock) {
-		struct wlr_session_lock_surface_v1 *other;
-		wl_list_for_each(other, &server->lock->surfaces, link) {
-			if (other->data && other->surface->mapped) {
-				lock_focus(server, other->surface);
-				return;
-			}
-		}
+	if (server->locked) {
+		session_lock_refocus(server);
 	}
 }
 
@@ -150,9 +159,18 @@ static void handle_new_lock(struct wl_listener *listener, void *data) {
 
 	wlr_scene_rect_set_color(server->lock_bg, lock_color);
 	wlr_scene_node_set_enabled(&server->layer_lock->node, true);
+	/* A drag grabs keyboard focus: while it lasts, focus could not move to
+	 * the lock surface and keys would keep going to whoever had them.
+	 * Destroying the source cancels the drag and tells its client. */
+	if (server->seat->drag) {
+		wlr_data_source_destroy(server->seat->drag->source);
+	}
+	wlr_seat_pointer_end_grab(server->seat);
+	wlr_seat_keyboard_end_grab(server->seat);
+	wlr_seat_touch_end_grab(server->seat);
 	wlr_seat_keyboard_notify_clear_focus(server->seat);
 	session_lock_arrange(server);
-	/* The transparent background goes up in the same frame, so nothing leaks */
+	/* The opaque background goes up in the same frame, so nothing leaks */
 	wlr_session_lock_v1_send_locked(lock);
 	alog("session locked");
 }

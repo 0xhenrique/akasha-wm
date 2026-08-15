@@ -117,6 +117,7 @@ int main(int argc, char *argv[]) {
 	if (fd < 0 || write(fd, text, size) != (ssize_t)size) {
 		return 1;
 	}
+	free(text);
 	kbd = zwp_virtual_keyboard_manager_v1_create_virtual_keyboard(manager, seat);
 	zwp_virtual_keyboard_v1_keymap(kbd, WL_KEYBOARD_KEYMAP_FORMAT_XKB_V1, fd, size);
 	wl_display_roundtrip(display);

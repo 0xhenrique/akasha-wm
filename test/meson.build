@@ -5,6 +5,7 @@ test_protocol_xml = {
 	'ext-session-lock-v1': wl_protocol_dir / 'staging/ext-session-lock/ext-session-lock-v1.xml',
 	'pointer-constraints-unstable-v1': wl_protocol_dir / 'unstable/pointer-constraints/pointer-constraints-unstable-v1.xml',
 	'relative-pointer-unstable-v1': wl_protocol_dir / 'unstable/relative-pointer/relative-pointer-unstable-v1.xml',
+	'xdg-decoration-unstable-v1': wl_protocol_dir / 'unstable/xdg-decoration/xdg-decoration-unstable-v1.xml',
 }
 test_protocol_src = []
 foreach name, xml : test_protocol_xml
@@ -27,6 +28,7 @@ test_clients = {
 	'akasha-test-locker': [['clients/locker.c'], []],
 	'akasha-test-clip': [['clients/clip.c'], []],
 	'akasha-test-outputs': [['clients/outputs.c'], []],
+	'akasha-test-ipc': [['clients/ipc.c'], []],
 }
 if have_xwayland
 	test_clients += { 'akasha-test-x11window': [['clients/x11window.c'], [dependency('xcb')]] }
@@ -47,7 +49,7 @@ test_env = {
 	'HAVE_XWAYLAND': have_xwayland.to_string(),
 }
 runner = find_program('run.sh')
-foreach t : ['ipc', 'buffers', 'xwayland', 'panes', 'overlay', 'dnd', 'shelf', 'lock', 'outputs', 'supervise', 'xwayland-eager', 'constraints', 'names']
+foreach t : ['ipc', 'buffers', 'xwayland', 'panes', 'overlay', 'dnd', 'shelf', 'lock', 'outputs', 'supervise', 'xwayland-eager', 'constraints', 'names', 'decorations', 'lockdrag', 'popups']
 	test(t, runner,
 		args: t == 'outputs' ? [t, '3'] : [t],
 		env: test_env,

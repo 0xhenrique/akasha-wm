@@ -116,7 +116,7 @@ static void handle_commit(struct wl_listener *listener, void *data) {
 
 static void handle_new_popup(struct wl_listener *listener, void *data) {
 	struct akasha_layer *l = wl_container_of(listener, l, new_popup);
-	popup_create(data, l->scene->tree);
+	popup_create(l->server, data, l->scene->tree);
 }
 
 static void handle_destroy(struct wl_listener *listener, void *data) {

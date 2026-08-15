@@ -8,6 +8,10 @@
  *   -r          drop target: accepts text/uri-list, prints "DROPPED <data>"
  *   -l          lock the pointer; -c WxH confine it to a region at 0,0
  *               (prints constraint events, "motion X Y" and "relative DX DY")
+ *   -D          ask for server-side decorations (xdg-decoration)
+ *   -o          with -D: destroy the toplevel before its decoration (a protocol error)
+ *   -p          open a popup anchored at the bottom-right corner, flipping when
+ *               constrained; prints "popup X Y W H inside|outside" (of the window)
  */
 #define _GNU_SOURCE
 #include <stdbool.h>
@@ -19,6 +23,7 @@
 #include <wayland-client.h>
 #include "pointer-constraints-unstable-v1-client-protocol.h"
 #include "relative-pointer-unstable-v1-client-protocol.h"
+#include "xdg-decoration-unstable-v1-client-protocol.h"
 #include "xdg-shell-client-protocol.h"
 
 static struct wl_compositor *compositor;
@@ -34,6 +39,9 @@ static struct zwp_pointer_constraints_v1 *constraints;
 static struct zwp_relative_pointer_manager_v1 *relative_manager;
 static bool lock_mode;
 static int confine_w, confine_h;
+static struct zxdg_decoration_manager_v1 *deco_manager;
+static bool decorate;
+static struct zxdg_toplevel_decoration_v1 *decoration;
 
 struct window {
 	struct wl_surface *surface;
@@ -44,7 +52,7 @@ struct window {
 	bool closed;
 };
 
-static struct window main_window, dialog;
+static struct window main_window, dialog, popup;
 
 static void draw(struct window *win) {
 	int w = win->w > 0 ? win->w : (fixed_w ? fixed_w : 320);
@@ -104,6 +112,13 @@ static void ping(void *data, struct xdg_wm_base *wm, uint32_t serial) {
 
 static const struct xdg_wm_base_listener wm_base_listener = { ping };
 
+static void decoration_configure(void *data, struct zxdg_toplevel_decoration_v1 *d, uint32_t mode) {
+}
+
+static const struct zxdg_toplevel_decoration_v1_listener decoration_listener = {
+	decoration_configure,
+};
+
 static void window_create(struct window *win, struct window *parent, const char *app_id,
 		const char *title, uint32_t color) {
 	win->color = color;
@@ -125,7 +140,54 @@ static void window_create(struct window *win, struct window *parent, const char 
 		xdg_toplevel_set_min_size(win->toplevel, fixed_w, fixed_h);
 		xdg_toplevel_set_max_size(win->toplevel, fixed_w, fixed_h);
 	}
+	/* must exist before the first commit */
+	if (decorate && !parent) {
+		decoration = zxdg_decoration_manager_v1_get_toplevel_decoration(deco_manager,
+			win->toplevel);
+		zxdg_toplevel_decoration_v1_add_listener(decoration, &decoration_listener, NULL);
+		zxdg_toplevel_decoration_v1_set_mode(decoration,
+			ZXDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE);
+	}
 	wl_surface_commit(win->surface);
+}
+
+/* popup */
+
+static void popup_configure(void *data, struct xdg_popup *p, int32_t x, int32_t y,
+		int32_t w, int32_t h) {
+	popup.w = w;
+	popup.h = h;
+	bool inside = x >= 0 && y >= 0 && x + w <= main_window.w && y + h <= main_window.h;
+	printf("popup %d %d %d %d %s\n", x, y, w, h, inside ? "inside" : "outside");
+	fflush(stdout);
+}
+
+static void popup_done(void *data, struct xdg_popup *p) {
+}
+
+static void popup_repositioned(void *data, struct xdg_popup *p, uint32_t token) {
+}
+
+static const struct xdg_popup_listener popup_listener = {
+	popup_configure, popup_done, popup_repositioned,
+};
+
+static void popup_create(void) {
+	struct xdg_positioner *pos = xdg_wm_base_create_positioner(wm_base);
+	xdg_positioner_set_size(pos, 200, 150);
+	xdg_positioner_set_anchor_rect(pos, main_window.w - 20, main_window.h - 20, 10, 10);
+	xdg_positioner_set_anchor(pos, XDG_POSITIONER_ANCHOR_BOTTOM_RIGHT);
+	xdg_positioner_set_gravity(pos, XDG_POSITIONER_GRAVITY_BOTTOM_RIGHT);
+	xdg_positioner_set_constraint_adjustment(pos,
+		XDG_POSITIONER_CONSTRAINT_ADJUSTMENT_FLIP_X | XDG_POSITIONER_CONSTRAINT_ADJUSTMENT_FLIP_Y);
+	popup.color = 0xff603030;
+	popup.surface = wl_compositor_create_surface(compositor);
+	popup.xdg_surface = xdg_wm_base_get_xdg_surface(wm_base, popup.surface);
+	xdg_surface_add_listener(popup.xdg_surface, &surface_listener, &popup);
+	struct xdg_popup *p = xdg_surface_get_popup(popup.xdg_surface, main_window.xdg_surface, pos);
+	xdg_popup_add_listener(p, &popup_listener, NULL);
+	xdg_positioner_destroy(pos);
+	wl_surface_commit(popup.surface);
 }
 
 static void say(const char *msg) {
@@ -340,6 +402,8 @@ static void global(void *d, struct wl_registry *r, uint32_t name, const char *if
 	} else if (strcmp(iface, zwp_relative_pointer_manager_v1_interface.name) == 0) {
 		relative_manager = wl_registry_bind(r, name,
 			&zwp_relative_pointer_manager_v1_interface, 1);
+	} else if (strcmp(iface, zxdg_decoration_manager_v1_interface.name) == 0) {
+		deco_manager = wl_registry_bind(r, name, &zxdg_decoration_manager_v1_interface, 1);
 	}
 }
 
@@ -350,9 +414,9 @@ static const struct wl_registry_listener registry_listener = { global, global_re
 
 int main(int argc, char *argv[]) {
 	const char *app_id = "test-window", *title = NULL, *new_title = NULL;
-	bool with_dialog = false;
+	bool with_dialog = false, orphan = false, with_popup = false;
 	int c;
-	while ((c = getopt(argc, argv, "a:nt:u:df:srlc:")) != -1) {
+	while ((c = getopt(argc, argv, "a:nt:u:df:srlc:Dop")) != -1) {
 		switch (c) {
 		case 'a': app_id = optarg; break;
 		case 'n': app_id = NULL; break;
@@ -372,6 +436,9 @@ int main(int argc, char *argv[]) {
 				return 2;
 			}
 			break;
+		case 'D': decorate = true; break;
+		case 'o': orphan = true; break;
+		case 'p': with_popup = true; break;
 		default: return 2;
 		}
 	}
@@ -383,7 +450,7 @@ int main(int argc, char *argv[]) {
 	}
 	wl_registry_add_listener(wl_display_get_registry(display), &registry_listener, NULL);
 	wl_display_roundtrip(display);
-	if (!compositor || !shm || !wm_base || !seat || !ddm) {
+	if (!compositor || !shm || !wm_base || !seat || !ddm || (decorate && !deco_manager)) {
 		fprintf(stderr, "test-window: missing globals\n");
 		return 1;
 	}
@@ -419,6 +486,22 @@ int main(int argc, char *argv[]) {
 	if (with_dialog) {
 		wl_display_roundtrip(display);
 		window_create(&dialog, &main_window, app_id, "dialog", 0xff606030);
+	}
+	if (with_popup) {
+		/* the window is configured and drawn after two roundtrips */
+		wl_display_roundtrip(display);
+		wl_display_roundtrip(display);
+		popup_create();
+	}
+	if (orphan && decoration) {
+		wl_display_roundtrip(display);
+		wl_display_roundtrip(display);
+		sleep(1);
+		xdg_toplevel_destroy(main_window.toplevel);
+		/* akasha answers with the orphaned protocol error */
+		wl_display_roundtrip(display);
+		say("orphaned");
+		return 0;
 	}
 	if (new_title) {
 		wl_display_roundtrip(display);

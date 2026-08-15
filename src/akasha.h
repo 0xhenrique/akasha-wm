@@ -372,7 +372,8 @@ struct akasha_view *buffer_by_name(struct akasha_server *server, const char *nam
 void view_handle_set_parent(struct wl_listener *listener, void *data);
 
 /* xdg.c */
-void popup_create(struct wlr_xdg_popup *xdg_popup, struct wlr_scene_tree *parent_tree);
+void popup_create(struct akasha_server *server, struct wlr_xdg_popup *xdg_popup,
+	struct wlr_scene_tree *parent_tree);
 void xdg_init(struct akasha_server *server);
 void xdg_finish(struct akasha_server *server);
 
@@ -398,6 +399,7 @@ void session_init(struct akasha_server *server);
 void session_finish(struct akasha_server *server);
 bool session_locked(struct akasha_server *server);
 void session_lock_arrange(struct akasha_server *server);
+void session_lock_refocus(struct akasha_server *server);
 void session_notify_activity(struct akasha_server *server);
 void session_relative_motion(struct akasha_server *server, uint32_t time_msec,
 	double dx, double dy, double udx, double udy);

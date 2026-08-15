@@ -76,8 +76,8 @@ static void keyboard_handle_modifiers(struct wl_listener *listener, void *data) 
 		wl_container_of(listener, keyboard, modifiers);
 	struct akasha_server *server = keyboard->server;
 	wlr_seat_set_keyboard(server->seat, keyboard->wlr_keyboard);
-	/* drags swallow keyboard input */
-	if (server->seat->drag && server->layer_focus) {
+	/* drags swallow keyboard input; the overlay gets it anyway, unless locked */
+	if (server->seat->drag && server->layer_focus && !server->locked) {
 		wlr_seat_keyboard_send_modifiers(server->seat, &keyboard->wlr_keyboard->modifiers);
 	} else {
 		wlr_seat_keyboard_notify_modifiers(server->seat, &keyboard->wlr_keyboard->modifiers);
@@ -117,7 +117,7 @@ static void keyboard_handle_key(struct wl_listener *listener, void *data) {
 
 	if (!handled) {
 		wlr_seat_set_keyboard(seat, keyboard->wlr_keyboard);
-		if (seat->drag && server->layer_focus) {
+		if (seat->drag && server->layer_focus && !server->locked) {
 			wlr_seat_keyboard_send_key(seat, event->time_msec, event->keycode, event->state);
 		} else {
 			wlr_seat_keyboard_notify_key(seat, event->time_msec,
@@ -269,12 +269,15 @@ static void handle_request_start_drag(struct wl_listener *listener, void *data) 
 
 static void drag_refocus(void *data) {
 	struct akasha_server *server = data;
-	if (server->layer_focus) {
+	if (server->locked) {
+		/* never the overlay or a buffer under the lock screen */
+		session_lock_refocus(server);
+	} else if (server->layer_focus) {
 		struct wlr_keyboard *kb = wlr_seat_get_keyboard(server->seat);
 		wlr_seat_keyboard_notify_enter(server->seat, server->layer_focus,
 			kb ? kb->keycodes : NULL, kb ? kb->num_keycodes : 0,
 			kb ? &kb->modifiers : NULL);
-	} else if (!server->locked) {
+	} else {
 		refocus(server);
 	}
 }
@@ -282,6 +285,9 @@ static void drag_refocus(void *data) {
 static void handle_drag_destroy(struct wl_listener *listener, void *data) {
 	struct akasha_server *server = wl_container_of(listener, server, drag_destroy);
 	wl_list_remove(&server->drag_destroy.link);
+	if (server->shutting_down) {
+		return;
+	}
 	wl_event_loop_add_idle(wl_display_get_event_loop(server->wl_display),
 		drag_refocus, server);
 }

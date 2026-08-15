@@ -43,7 +43,7 @@ static void client_update_mask(struct ipc_client *client) {
 
 static void client_flush(struct ipc_client *client) {
 	while (client->out_len > 0 && !client->dead) {
-		ssize_t n = write(client->fd, client->out, client->out_len);
+		ssize_t n = send(client->fd, client->out, client->out_len, MSG_NOSIGNAL);
 		if (n < 0) {
 			if (errno == EAGAIN || errno == EINTR) {
 				break;
