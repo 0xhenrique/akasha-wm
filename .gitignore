@@ -1,0 +1,7 @@
+/build*/
+/subprojects/*/
+/subprojects/packagecache/
+compile_commands.json
+.cache/
+*.swp
+/subprojects/.wraplock
