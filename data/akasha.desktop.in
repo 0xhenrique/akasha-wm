@@ -1,0 +1,6 @@
+[Desktop Entry]
+Name=akasha
+Comment=Every program is a fullscreen buffer
+Exec=@bindir@/akasha-session
+Type=Application
+DesktopNames=akasha

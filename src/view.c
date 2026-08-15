@@ -1,0 +1,562 @@
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <wlr/util/edges.h>
+#ifdef XWAYLAND
+#include <xcb/xcb.h>
+#endif
+#include "akasha.h"
+
+struct akasha_view *view_from_xdg_toplevel(struct wlr_xdg_toplevel *t) {
+	struct wlr_scene_tree *tree = t->base->data;
+	return tree ? tree->node.data : NULL;
+}
+
+struct wlr_surface *view_surface(struct akasha_view *view) {
+	switch (view->type) {
+	case VIEW_XDG:
+		return view->xdg_toplevel->base->surface;
+#ifdef XWAYLAND
+	case VIEW_XWAYLAND:
+		return view->xsurface->surface;
+#endif
+	}
+	return NULL;
+}
+
+static struct akasha_view *view_parent(struct akasha_view *view) {
+	switch (view->type) {
+	case VIEW_XDG:
+		return view->xdg_toplevel->parent ?
+			view_from_xdg_toplevel(view->xdg_toplevel->parent) : NULL;
+#ifdef XWAYLAND
+	case VIEW_XWAYLAND:
+		return view->xsurface->parent ? view->xsurface->parent->data : NULL;
+#endif
+	}
+	return NULL;
+}
+
+static const char *view_app_id(struct akasha_view *view) {
+	switch (view->type) {
+	case VIEW_XDG:
+		return view->xdg_toplevel->app_id;
+#ifdef XWAYLAND
+	case VIEW_XWAYLAND:
+		return view->xsurface->class ? view->xsurface->class :
+			view->xsurface->instance;
+#endif
+	}
+	return NULL;
+}
+
+struct wlr_box view_geometry(struct akasha_view *view) {
+	switch (view->type) {
+	case VIEW_XDG:
+		return view->xdg_toplevel->base->geometry;
+#ifdef XWAYLAND
+	case VIEW_XWAYLAND:
+		return (struct wlr_box){ 0, 0,
+			view->xsurface->width, view->xsurface->height };
+#endif
+	}
+	return (struct wlr_box){ 0 };
+}
+
+void view_place(struct akasha_view *view, int x, int y, int w, int h) {
+	struct wlr_box geo = view_geometry(view);
+	int px = 0, py = 0;
+	struct wlr_scene_tree *parent = view->scene_tree->node.parent;
+	if (parent) {
+		wlr_scene_node_coords(&parent->node, &px, &py);
+	}
+	wlr_scene_node_set_position(&view->scene_tree->node,
+		x - geo.x - px, y - geo.y - py);
+
+	switch (view->type) {
+	case VIEW_XDG:
+		if (w > 0 && h > 0 && (w != view->req_w || h != view->req_h)) {
+			view->req_w = w;
+			view->req_h = h;
+			wlr_xdg_toplevel_set_size(view->xdg_toplevel, w, h);
+		}
+		break;
+#ifdef XWAYLAND
+	case VIEW_XWAYLAND: {
+		/* Needed because X11 clients compute menus/input from absolute position */
+		struct wlr_xwayland_surface *xs = view->xsurface;
+		int cw = w > 0 ? w : xs->width, ch = h > 0 ? h : xs->height;
+		if (x != xs->x || y != xs->y || cw != xs->width || ch != xs->height) {
+			wlr_xwayland_surface_configure(xs, x, y, cw, ch);
+		}
+		break;
+	}
+#endif
+	}
+}
+
+static void view_set_activated(struct akasha_view *view, bool activated) {
+	switch (view->type) {
+	case VIEW_XDG:
+		wlr_xdg_toplevel_set_activated(view->xdg_toplevel, activated);
+		break;
+#ifdef XWAYLAND
+	case VIEW_XWAYLAND:
+		wlr_xwayland_surface_activate(view->xsurface, activated);
+		if (activated) {
+			wlr_xwayland_surface_restack(view->xsurface, NULL,
+				XCB_STACK_MODE_ABOVE);
+		}
+		break;
+#endif
+	}
+}
+
+void view_set_maximized(struct akasha_view *view) {
+	switch (view->type) {
+	case VIEW_XDG:
+		wlr_xdg_toplevel_set_maximized(view->xdg_toplevel, true);
+		wlr_xdg_toplevel_set_tiled(view->xdg_toplevel, WLR_EDGE_TOP |
+			WLR_EDGE_BOTTOM | WLR_EDGE_LEFT | WLR_EDGE_RIGHT);
+		break;
+#ifdef XWAYLAND
+	case VIEW_XWAYLAND:
+		wlr_xwayland_surface_set_maximized(view->xsurface, true, true);
+		break;
+#endif
+	}
+}
+
+void view_close(struct akasha_view *view) {
+	switch (view->type) {
+	case VIEW_XDG:
+		wlr_xdg_toplevel_send_close(view->xdg_toplevel);
+		break;
+#ifdef XWAYLAND
+	case VIEW_XWAYLAND:
+		wlr_xwayland_surface_close(view->xsurface);
+		break;
+#endif
+	}
+}
+
+struct akasha_view *view_root(struct akasha_view *view) {
+	struct akasha_view *parent;
+	while ((parent = view_parent(view)) != NULL) {
+		view = parent;
+	}
+	return view;
+}
+
+struct akasha_view *buffer_current(struct akasha_server *server) {
+	return server->focused_pane ? server->focused_pane->view : NULL;
+}
+
+struct wlr_box output_box(struct akasha_output *output) {
+	struct wlr_box box = { 0 };
+	wlr_output_layout_get_box(output->server->output_layout, output->wlr_output, &box);
+	return box;
+}
+
+struct wlr_box primary_box(struct akasha_server *server) {
+	if (server->focused_pane) {
+		return output_box(server->focused_pane->output);
+	}
+	struct akasha_output *output;
+	wl_list_for_each(output, &server->outputs, link) {
+		if (output->root) {
+			return output_box(output);
+		}
+	}
+	return (struct wlr_box){ 0 };
+}
+
+/* Where a new buffer will appear */
+struct wlr_box new_buffer_box(struct akasha_server *server) {
+	return server->focused_pane ? server->focused_pane->box : primary_box(server);
+}
+
+static char *str_printf(const char *fmt, const char *s, unsigned n) {
+	int len = snprintf(NULL, 0, fmt, s, n);
+	char *out = malloc(len + 1);
+	if (out) {
+		snprintf(out, len + 1, fmt, s, n);
+	}
+	return out;
+}
+
+static bool buffer_name_taken(struct akasha_server *server,
+		struct akasha_view *self, const char *name) {
+	struct akasha_view *view;
+	wl_list_for_each(view, &server->buffers, link) {
+		if (view != self && view->name && strcmp(view->name, name) == 0) {
+			return true;
+		}
+	}
+	return false;
+}
+
+const char *view_title(struct akasha_view *view) {
+	switch (view->type) {
+	case VIEW_XDG:
+		return view->xdg_toplevel->title;
+#ifdef XWAYLAND
+	case VIEW_XWAYLAND:
+		return view->xsurface->title;
+#endif
+	}
+	return NULL;
+}
+
+/* e.g. org.gnome.Nautilus -> nautilus, Alacritty -> alacritty, Gimp (WM_CLASS) -> gimp etc */
+static char *short_app_id(const char *app_id) {
+	const char *start = app_id;
+	const char *first_dot = strchr(app_id, '.');
+	if (first_dot && strchr(first_dot + 1, '.')) {
+		start = strrchr(app_id, '.') + 1;
+	}
+	if (!*start) {
+		start = app_id;
+	}
+	char *out = strdup(start);
+	for (char *p = out; p && *p; p++) {
+		if (*p >= 'A' && *p <= 'Z') {
+			*p += 'a' - 'A';
+		}
+	}
+	return out;
+}
+
+static void buffer_set_name(struct akasha_view *view, char *name) {
+	if (view->name && name && strcmp(view->name, name) != 0) {
+		const char *f[] = { "renamed", view->name, name };
+		ipc_event(view->server, f, 3);
+	}
+	free(view->name);
+	view->name = name;
+}
+
+static void buffer_update_name(struct akasha_view *view) {
+	struct akasha_server *server = view->server;
+	const char *app_id = view_app_id(view);
+	char *name = NULL;
+
+	if (view->custom_name) {
+		name = strdup(view->custom_name);
+	} else if (app_id && *app_id) {
+		char *base = short_app_id(app_id);
+		name = base ? strdup(base) : NULL;
+		for (unsigned n = 2; name && buffer_name_taken(server, view, name); n++) {
+			free(name);
+			name = str_printf("%s<%u>", base, n);
+		}
+		free(base);
+	} else {
+		if (view->fallback_id == 0) {
+			view->fallback_id = ++server->fallback_counter;
+		}
+		name = str_printf("%sbuffer #%u", "", view->fallback_id);
+	}
+	buffer_set_name(view, name);
+}
+
+/* Emacsy rename-buffer */
+const char *buffer_rename(struct akasha_view *view, const char *name) {
+	if (strpbrk(name, "\t\n")) {
+		return "invalid name";
+	}
+	if (*name && buffer_name_taken(view->server, view, name)) {
+		return "name taken";
+	}
+	free(view->custom_name);
+	view->custom_name = *name ? strdup(name) : NULL;
+	buffer_update_name(view);
+	return NULL;
+}
+
+struct akasha_view *buffer_by_name(struct akasha_server *server, const char *name) {
+	struct akasha_view *view;
+	wl_list_for_each(view, &server->buffers, link) {
+		if (view->name && strcmp(view->name, name) == 0) {
+			return view;
+		}
+	}
+	return NULL;
+}
+
+/* buffers with fixed-size windows should be centered */
+static void buffer_origin(struct akasha_view *view, struct wlr_box box, int *x, int *y) {
+	*x = box.x;
+	*y = box.y;
+	if (view->type != VIEW_XDG) {
+		return;
+	}
+	struct wlr_box geo = view_geometry(view);
+	if (geo.width > 0 && geo.width < box.width) {
+		*x += (box.width - geo.width) / 2;
+	}
+	if (geo.height > 0 && geo.height < box.height) {
+		*y += (box.height - geo.height) / 2;
+	}
+}
+
+void buffer_reposition(struct akasha_view *view) {
+	if (!view->pane) {
+		return;
+	}
+	struct wlr_box geo = view_geometry(view);
+	int x, y;
+	buffer_origin(view, view->pane->box, &x, &y);
+	wlr_scene_node_set_position(&view->scene_tree->node, x - geo.x, y - geo.y);
+}
+
+void dialog_center(struct akasha_view *view) {
+	struct akasha_view *root = view_root(view);
+	struct wlr_box box = root->pane ? root->pane->box : primary_box(view->server);
+	struct wlr_box geo = view_geometry(view);
+	view_place(view,
+		box.x + (box.width - geo.width) / 2,
+		box.y + (box.height - geo.height) / 2,
+		0, 0);
+}
+
+static void borders_update(struct akasha_server *server) {
+	struct akasha_pane *pane = server->focused_pane;
+	bool show = pane && pane->output->root && pane->output->root->split != SPLIT_NONE;
+	wlr_scene_node_set_enabled(&server->layer_border->node, show);
+	if (!show) {
+		return;
+	}
+	struct wlr_box b = pane->box;
+	int w = server->config.border_width;
+	struct wlr_box edges[4] = {
+		{ b.x, b.y, b.width, w },
+		{ b.x, b.y + b.height - w, b.width, w },
+		{ b.x, b.y, w, b.height },
+		{ b.x + b.width - w, b.y, w, b.height },
+	};
+	for (size_t i = 0; i < 4; i++) {
+		wlr_scene_node_set_position(&server->border[i]->node, edges[i].x, edges[i].y);
+		wlr_scene_rect_set_size(server->border[i], edges[i].width, edges[i].height);
+	}
+}
+
+void arrange(struct akasha_server *server) {
+	if (server->shutting_down) {
+		return;
+	}
+	struct wlr_box full;
+	wlr_output_layout_get_box(server->output_layout, NULL, &full);
+	wlr_scene_node_set_position(&server->bg->node, full.x, full.y);
+	wlr_scene_rect_set_size(server->bg, full.width, full.height);
+
+	struct akasha_output *output;
+	wl_list_for_each(output, &server->outputs, link) {
+		if (output->root) {
+			pane_layout(output->root, output_box(output));
+		}
+	}
+	struct akasha_view *view;
+	wl_list_for_each(view, &server->buffers, link) {
+		wlr_scene_node_set_enabled(&view->scene_tree->node, view->pane != NULL);
+		if (view->pane) {
+			int x, y;
+			buffer_origin(view, view->pane->box, &x, &y);
+			view_place(view, x, y, view->pane->box.width, view->pane->box.height);
+		}
+	}
+	wl_list_for_each(view, &server->dialogs, link) {
+		dialog_center(view);
+	}
+	borders_update(server);
+	input_cursor_refresh(server);
+}
+void focus_view(struct akasha_server *server, struct akasha_view *view) {
+	struct wlr_seat *seat = server->seat;
+	struct wlr_surface *surface = view ? view_surface(view) : NULL;
+
+	if (server->focused == view &&
+			seat->keyboard_state.focused_surface == surface) {
+		return;
+	}
+	if (server->focused && server->focused != view) {
+		view_set_activated(server->focused, false);
+	}
+	server->focused = view;
+	if (view == NULL || surface == NULL) {
+		wlr_seat_keyboard_notify_clear_focus(seat);
+		return;
+	}
+
+	wlr_scene_node_raise_to_top(&view->scene_tree->node);
+	view_set_activated(view, true);
+	if (server->layer_focus || server->locked) {
+		return;
+	}
+	struct wlr_keyboard *keyboard = wlr_seat_get_keyboard(seat);
+	if (keyboard != NULL) {
+		wlr_seat_keyboard_notify_enter(seat, surface,
+			keyboard->keycodes, keyboard->num_keycodes, &keyboard->modifiers);
+	} else {
+		wlr_seat_keyboard_notify_enter(seat, surface, NULL, 0, NULL);
+	}
+}
+
+static struct akasha_view *buffer_top_dialog(struct akasha_view *buffer) {
+	struct akasha_view *view;
+	wl_list_for_each(view, &buffer->server->dialogs, link) {
+		if (view_root(view) == buffer) {
+			return view;
+		}
+	}
+	return NULL;
+}
+
+static void announce(struct akasha_server *server, struct akasha_view *view) {
+	if (server->announced != view) {
+		server->announced = view;
+		const char *f[] = { "focused", view ? view->name : "" };
+		ipc_event(server, f, 2);
+	}
+}
+
+void buffer_show(struct akasha_view *buffer) {
+	struct akasha_server *server = buffer->server;
+	if (buffer->pane) {
+		server->focused_pane = buffer->pane;
+	} else if (server->focused_pane) {
+		pane_display(server->focused_pane, buffer);
+	}
+	wl_list_remove(&buffer->link);
+	wl_list_insert(&server->buffers, &buffer->link);
+	arrange(server);
+	if (!buffer->pane) {
+		return;
+	}
+	struct akasha_view *dialog = buffer_top_dialog(buffer);
+	focus_view(server, dialog ? dialog : buffer);
+	announce(server, buffer);
+}
+
+void refocus(struct akasha_server *server) {
+	if (server->shutting_down) {
+		return;
+	}
+	struct akasha_view *current = buffer_current(server);
+	if (current) {
+		buffer_show(current);
+	} else {
+		arrange(server);
+		focus_view(server, NULL);
+		announce(server, NULL);
+	}
+}
+
+static void view_detach(struct akasha_view *view);
+static void view_attach(struct akasha_view *view);
+
+/* move dialogs out of this view scene tree so they can't be destroyed together */
+void view_release_children(struct akasha_view *view) {
+	struct akasha_view *child, *tmp;
+	wl_list_for_each_safe(child, tmp, &view->server->dialogs, link) {
+		if (child->scene_tree->node.parent == view->scene_tree) {
+			view_detach(child);
+			view_attach(child);
+		}
+	}
+}
+
+static void view_attach(struct akasha_view *view) {
+	struct akasha_server *server = view->server;
+	struct akasha_view *parent = view_parent(view);
+	struct akasha_view *root = parent ? view_root(view) : NULL;
+	view->req_w = view->req_h = -1;
+
+	if (parent && parent->mapped && root && root->mapped && !root->is_dialog) {
+		view->is_dialog = true;
+		free(view->name);
+		view->name = NULL;
+		wlr_scene_node_reparent(&view->scene_tree->node, parent->scene_tree);
+		wlr_scene_node_set_enabled(&view->scene_tree->node, true);
+		wl_list_insert(&server->dialogs, &view->link);
+		dialog_center(view);
+		alog("new dialog on buffer %s", root->name);
+		buffer_show(root);
+	} else {
+		view->is_dialog = false;
+		wlr_scene_node_reparent(&view->scene_tree->node, server->layer_buffers);
+		wl_list_insert(&server->buffers, &view->link);
+		buffer_update_name(view);
+		view_set_maximized(view);
+		alog("new buffer: %s", view->name);
+		const char *f[] = { "opened", view->name };
+		ipc_event(server, f, 2);
+		buffer_show(view);
+	}
+}
+
+static void view_detach(struct akasha_view *view) {
+	wl_list_remove(&view->link);
+	wl_list_init(&view->link);
+	if (view->is_dialog) {
+		wlr_scene_node_reparent(&view->scene_tree->node,
+			view->server->layer_buffers);
+	}
+}
+
+void view_handle_map(struct akasha_view *view) {
+	view->mapped = true;
+	view_attach(view);
+}
+
+void view_handle_unmap(struct akasha_view *view) {
+	struct akasha_server *server = view->server;
+	bool was_buffer = !view->is_dialog;
+	struct akasha_pane *pane = view->pane;
+	view->mapped = false;
+	if (server->focused == view) {
+		server->focused = NULL;
+	}
+	if (server->announced == view) {
+		server->announced = NULL;
+	}
+	if (pane) {
+		pane_display(pane, NULL);
+	}
+	view_detach(view);
+	if (was_buffer) {
+		alog("buffer closed: %s", view->name);
+		const char *f[] = { "closed", view->name };
+		ipc_event(server, f, 2);
+	}
+	if (pane) {
+		pane_display(pane, buffer_first_hidden(server));
+	}
+	view_release_children(view);
+	refocus(server);
+}
+
+void view_handle_set_title(struct wl_listener *listener, void *data) {
+	struct akasha_view *view = wl_container_of(listener, view, set_title);
+	if (view->mapped && !view->is_dialog) {
+		const char *title = view_title(view);
+		const char *f[] = { "title", view->name, title ? title : "" };
+		ipc_event(view->server, f, 3);
+	}
+}
+
+void view_handle_set_app_id(struct wl_listener *listener, void *data) {
+	struct akasha_view *view = wl_container_of(listener, view, set_app_id);
+	if (view->mapped && !view->is_dialog) {
+		buffer_update_name(view);
+	}
+}
+
+void view_handle_set_parent(struct wl_listener *listener, void *data) {
+	struct akasha_view *view = wl_container_of(listener, view, set_parent);
+	if (!view->mapped) {
+		return;
+	}
+	view_detach(view);
+	view_attach(view);
+}

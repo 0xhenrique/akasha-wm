@@ -1,0 +1,276 @@
+#include <stdlib.h>
+#include <time.h>
+#include <wlr/types/wlr_gamma_control_v1.h>
+#include <wlr/types/wlr_output_management_v1.h>
+#include <wlr/types/wlr_xdg_output_v1.h>
+#include "akasha.h"
+
+static void handle_frame(struct wl_listener *listener, void *data) {
+	struct akasha_output *output = wl_container_of(listener, output, frame);
+	struct wlr_scene_output *scene_output = wlr_scene_get_scene_output(
+		output->server->scene, output->wlr_output);
+	if (output->gamma_dirty) {
+		output->gamma_dirty = false;
+		struct wlr_output_state state;
+		wlr_output_state_init(&state);
+		struct wlr_gamma_control_v1 *gamma = wlr_gamma_control_manager_v1_get_control(
+			output->server->gamma_mgr, output->wlr_output);
+		if (wlr_scene_output_build_state(scene_output, &state, NULL)) {
+			if (!wlr_gamma_control_v1_apply(gamma, &state) ||
+					!wlr_output_test_state(output->wlr_output, &state)) {
+				wlr_gamma_control_v1_send_failed_and_destroy(gamma);
+				wlr_output_state_finish(&state);
+				wlr_output_state_init(&state);
+				wlr_scene_output_build_state(scene_output, &state, NULL);
+			}
+			wlr_output_commit_state(output->wlr_output, &state);
+		}
+		wlr_output_state_finish(&state);
+	} else {
+		wlr_scene_output_commit(scene_output, NULL);
+	}
+
+	struct timespec now;
+	clock_gettime(CLOCK_MONOTONIC, &now);
+	wlr_scene_output_send_frame_done(scene_output, &now);
+}
+
+static void handle_request_state(struct wl_listener *listener, void *data) {
+	struct akasha_output *output = wl_container_of(listener, output, request_state);
+	const struct wlr_output_event_request_state *event = data;
+	wlr_output_commit_state(output->wlr_output, event->state);
+}
+
+static struct akasha_output *output_from_wlr(struct akasha_server *server, struct wlr_output *wo) {
+	struct akasha_output *output;
+	wl_list_for_each(output, &server->outputs, link) {
+		if (output->wlr_output == wo) {
+			return output;
+		}
+	}
+	return NULL;
+}
+
+void output_manager_update(struct akasha_server *server) {
+	if (server->shutting_down) {
+		return;
+	}
+	struct wlr_output_configuration_v1 *config = wlr_output_configuration_v1_create();
+	struct akasha_output *output;
+	wl_list_for_each(output, &server->outputs, link) {
+		struct wlr_output_configuration_head_v1 *head =
+			wlr_output_configuration_head_v1_create(config, output->wlr_output);
+		struct wlr_box box;
+		wlr_output_layout_get_box(server->output_layout, output->wlr_output, &box);
+		if (!wlr_box_empty(&box)) {
+			head->state.x = box.x;
+			head->state.y = box.y;
+		}
+	}
+	wlr_output_manager_v1_set_configuration(server->output_manager, config);
+}
+
+/* puts an output into (or takes it out) the layout, with its panes */
+static void output_place(struct akasha_output *output, bool enabled,
+		bool has_position, int x, int y) {
+	struct akasha_server *server = output->server;
+	struct wlr_output *wo = output->wlr_output;
+	if (!enabled) {
+		if (output->root) {
+			pane_output_remove(output);
+		}
+		wlr_output_layout_remove(server->output_layout, wo);
+		return;
+	}
+	struct wlr_output_layout_output *lo = has_position ?
+		wlr_output_layout_add(server->output_layout, wo, x, y) :
+		wlr_output_layout_add_auto(server->output_layout, wo);
+	if (!wlr_scene_get_scene_output(server->scene, wo)) {
+		struct wlr_scene_output *so = wlr_scene_output_create(server->scene, wo);
+		wlr_scene_output_layout_add_output(server->scene_layout, lo, so);
+	}
+	if (!output->root) {
+		pane_output_add(output);
+	}
+	wlr_xcursor_manager_load(server->cursor_mgr, wo->scale);
+}
+
+static struct wlr_output_mode *find_mode(struct wlr_output *wo, const struct output_config *oc) {
+	struct wlr_output_mode *mode, *best = NULL;
+	wl_list_for_each(mode, &wo->modes, link) {
+		if (mode->width != oc->width || mode->height != oc->height) {
+			continue;
+		}
+		/* with a refresh rate = the closest one | without = the highest */
+		if (!best || (oc->refresh_mhz ?
+				abs(mode->refresh - oc->refresh_mhz) < abs(best->refresh - oc->refresh_mhz) :
+				mode->refresh > best->refresh)) {
+			best = mode;
+		}
+	}
+	return best;
+}
+
+static void state_from_config(struct wlr_output *wo, const struct output_config *oc,
+		struct wlr_output_state *state, bool use_mode) {
+	wlr_output_state_set_enabled(state, !(oc && oc->disable));
+	if (oc && oc->disable) {
+		return;
+	}
+	struct wlr_output_mode *mode = NULL;
+	if (use_mode && oc && oc->width > 0) {
+		mode = find_mode(wo, oc);
+		if (!mode && wl_list_empty(&wo->modes)) {
+			wlr_output_state_set_custom_mode(state, oc->width, oc->height, oc->refresh_mhz);
+		}
+	}
+	if (!mode && !(use_mode && oc && oc->width > 0 && wl_list_empty(&wo->modes))) {
+		mode = wlr_output_preferred_mode(wo);
+	}
+	if (mode) {
+		wlr_output_state_set_mode(state, mode);
+	}
+	if (oc && oc->scale > 0) {
+		wlr_output_state_set_scale(state, oc->scale);
+	}
+	if (oc && oc->transform >= 0) {
+		wlr_output_state_set_transform(state, oc->transform);
+	}
+}
+
+void output_configure(struct akasha_output *output) {
+	struct akasha_server *server = output->server;
+	struct wlr_output *wo = output->wlr_output;
+	const struct output_config *oc = config_output(server, wo->name);
+
+	struct wlr_output_state state;
+	wlr_output_state_init(&state);
+	state_from_config(wo, oc, &state, true);
+	bool ok = wlr_output_commit_state(wo, &state);
+	wlr_output_state_finish(&state);
+	if (!ok) {
+		alog("output %s: configuration rejected, falling back to its preferred mode", wo->name);
+		wlr_output_state_init(&state);
+		state_from_config(wo, oc, &state, false);
+		wlr_output_commit_state(wo, &state);
+		wlr_output_state_finish(&state);
+	}
+	output_place(output, wo->enabled, oc && oc->has_position, oc ? oc->x : 0, oc ? oc->y : 0);
+}
+
+static void handle_destroy(struct wl_listener *listener, void *data) {
+	struct akasha_output *output = wl_container_of(listener, output, destroy);
+	struct akasha_server *server = output->server;
+	if (output->root) {
+		pane_output_remove(output);
+	}
+	wl_list_remove(&output->frame.link);
+	wl_list_remove(&output->request_state.link);
+	wl_list_remove(&output->destroy.link);
+	wl_list_remove(&output->link);
+	free(output);
+	output_manager_update(server);
+	refocus(server);
+}
+
+static void handle_new_output(struct wl_listener *listener, void *data) {
+	struct akasha_server *server = wl_container_of(listener, server, new_output);
+	struct wlr_output *wlr_output = data;
+
+	wlr_output_init_render(wlr_output, server->allocator, server->renderer);
+
+	struct akasha_output *output = calloc(1, sizeof(*output));
+	output->wlr_output = wlr_output;
+	output->server = server;
+	output->frame.notify = handle_frame;
+	wl_signal_add(&wlr_output->events.frame, &output->frame);
+	output->request_state.notify = handle_request_state;
+	wl_signal_add(&wlr_output->events.request_state, &output->request_state);
+	output->destroy.notify = handle_destroy;
+	wl_signal_add(&wlr_output->events.destroy, &output->destroy);
+	/* append it so the first connected output stays primary */
+	wl_list_insert(server->outputs.prev, &output->link);
+
+	output_configure(output);
+	output_manager_update(server);
+	refocus(server);
+}
+
+static void handle_layout_change(struct wl_listener *listener, void *data) {
+	struct akasha_server *server = wl_container_of(listener, server, layout_change);
+	arrange(server);
+	layers_arrange(server);
+	session_lock_arrange(server);
+	output_manager_update(server);
+}
+
+/* wlr-output-management (wlr-randr, kanshi): test everything, then commit everything */
+static void output_manager_apply(struct akasha_server *server,
+		struct wlr_output_configuration_v1 *config, bool test_only) {
+	bool ok = true;
+	struct wlr_output_configuration_head_v1 *head;
+	wl_list_for_each(head, &config->heads, link) {
+		struct wlr_output_state state;
+		wlr_output_state_init(&state);
+		wlr_output_head_v1_state_apply(&head->state, &state);
+		ok = ok && wlr_output_test_state(head->state.output, &state);
+		wlr_output_state_finish(&state);
+	}
+	if (ok && !test_only) {
+		wl_list_for_each(head, &config->heads, link) {
+			struct wlr_output_state state;
+			wlr_output_state_init(&state);
+			wlr_output_head_v1_state_apply(&head->state, &state);
+			ok = wlr_output_commit_state(head->state.output, &state) && ok;
+			wlr_output_state_finish(&state);
+			struct akasha_output *output = output_from_wlr(server, head->state.output);
+			if (output) {
+				output_place(output, head->state.enabled, true, head->state.x, head->state.y);
+			}
+		}
+	}
+	if (ok) {
+		wlr_output_configuration_v1_send_succeeded(config);
+	} else {
+		wlr_output_configuration_v1_send_failed(config);
+	}
+	wlr_output_configuration_v1_destroy(config);
+	if (!test_only) {
+		output_manager_update(server);
+		refocus(server);
+	}
+}
+
+static void handle_output_manager_apply(struct wl_listener *listener, void *data) {
+	struct akasha_server *server = wl_container_of(listener, server, output_manager_apply);
+	output_manager_apply(server, data, false);
+}
+
+static void handle_output_manager_test(struct wl_listener *listener, void *data) {
+	struct akasha_server *server = wl_container_of(listener, server, output_manager_test);
+	output_manager_apply(server, data, true);
+}
+
+void output_init(struct akasha_server *server) {
+	server->output_layout = wlr_output_layout_create(server->wl_display);
+	wlr_xdg_output_manager_v1_create(server->wl_display, server->output_layout);
+	server->layout_change.notify = handle_layout_change;
+	wl_signal_add(&server->output_layout->events.change, &server->layout_change);
+
+	wl_list_init(&server->outputs);
+	server->new_output.notify = handle_new_output;
+	wl_signal_add(&server->backend->events.new_output, &server->new_output);
+
+	server->output_manager = wlr_output_manager_v1_create(server->wl_display);
+	server->output_manager_apply.notify = handle_output_manager_apply;
+	wl_signal_add(&server->output_manager->events.apply, &server->output_manager_apply);
+	server->output_manager_test.notify = handle_output_manager_test;
+	wl_signal_add(&server->output_manager->events.test, &server->output_manager_test);
+}
+
+void output_finish(struct akasha_server *server) {
+	wl_list_remove(&server->new_output.link);
+	wl_list_remove(&server->layout_change.link);
+	wl_list_remove(&server->output_manager_apply.link);
+	wl_list_remove(&server->output_manager_test.link);
+}

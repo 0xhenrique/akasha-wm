@@ -1,0 +1,21 @@
+#!/bin/sh
+export XDG_CURRENT_DESKTOP=akasha
+export XDG_SESSION_DESKTOP=akasha
+export XDG_SESSION_TYPE=wayland
+export MOZ_ENABLE_WAYLAND=1
+export QT_QPA_PLATFORM="wayland;xcb"
+export ELECTRON_OZONE_PLATFORM_HINT=auto
+export _JAVA_AWT_WM_NONREPARENTING=1
+
+log_dir="${XDG_STATE_HOME:-$HOME/.local/state}/akasha"
+mkdir -p "$log_dir"
+[ -f "$log_dir/akasha.log" ] && mv -f "$log_dir/akasha.log" "$log_dir/akasha.log.old"
+exec >> "$log_dir/akasha.log" 2>&1
+
+if [ -z "$DBUS_SESSION_BUS_ADDRESS" ] && [ -S "$XDG_RUNTIME_DIR/bus" ]; then
+	export DBUS_SESSION_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/bus"
+fi
+if [ -z "$DBUS_SESSION_BUS_ADDRESS" ]; then
+	exec dbus-run-session -- akasha "$@"
+fi
+exec akasha "$@"

@@ -1,0 +1,43 @@
+#define DEFAULT_MODKEY WLR_MODIFIER_LOGO
+
+const float bgcolor[4] = { 0.07f, 0.07f, 0.09f, 1.0f };
+
+/* Started with akasha, looked up next to the akasha binary first. Use NULL to disable */
+const char *const overlay = "akasha-overlay";
+
+/* Only load the EGL driver of the GPU in use */
+const bool restrict_egl_vendor = true;
+
+/* once at startup, after the overlay */
+const char *const autostart[] = {
+	NULL,
+};
+
+const int border_width = 2;
+const float border_color[4] = { 0.22f, 0.42f, 0.80f, 1.0f };
+
+const int repeat_rate = 25;
+const int repeat_delay = 600;
+
+const struct keybinding keys[] = {
+	/* modifiers                keysym           function          argument */
+	{ MOD,                      XKB_KEY_Return,  spawn,            { .s = "xfce4-terminal" } },
+	{ MOD,                      XKB_KEY_Tab,     buffer_toggle,    { 0 } },
+	{ MOD,                      XKB_KEY_n,       buffer_next,      { 0 } },
+	{ MOD,                      XKB_KEY_p,       buffer_prev,      { 0 } },
+	{ MOD,                      XKB_KEY_q,       buffer_kill,      { 0 } },
+	{ MOD,                      XKB_KEY_b,       buffer_list_log,  { 0 } },
+	{ MOD | WLR_MODIFIER_SHIFT, XKB_KEY_Q,       quit,             { 0 } },
+	{ MOD,                      XKB_KEY_3,       split_right,      { 0 } },
+	{ MOD,                      XKB_KEY_2,       split_below,      { 0 } },
+	{ MOD,                      XKB_KEY_0,       pane_close,       { 0 } },
+	{ MOD,                      XKB_KEY_1,       pane_only,        { 0 } },
+	{ MOD,                      XKB_KEY_o,       pane_next,        { 0 } },
+	{ MOD,                      XKB_KEY_s,       pane_swap,        { 0 } },
+	{ MOD,                      XKB_KEY_bracketright, pane_grow,   { 0 } },
+	{ MOD,                      XKB_KEY_bracketleft,  pane_shrink, { 0 } },
+	{ MOD,                      XKB_KEY_h,       focus_left,       { 0 } },
+	{ MOD,                      XKB_KEY_j,       focus_down,       { 0 } },
+	{ MOD,                      XKB_KEY_k,       focus_up,         { 0 } },
+	{ MOD,                      XKB_KEY_l,       focus_right,      { 0 } },
+};

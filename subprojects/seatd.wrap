@@ -1,0 +1,7 @@
+[wrap-git]
+url = https://git.sr.ht/~kennylevinsen/seatd
+revision = 0.9.3
+depth = 1
+
+[provide]
+dependency_names = libseat

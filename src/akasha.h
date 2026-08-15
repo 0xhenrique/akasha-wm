@@ -1,0 +1,421 @@
+#ifndef AKASHA_H
+#define AKASHA_H
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+#include <sys/types.h>
+#include <time.h>
+#include <wayland-server-core.h>
+#include <wlr/backend.h>
+#include <wlr/backend/session.h>
+#include <wlr/render/allocator.h>
+#include <wlr/render/wlr_renderer.h>
+#include <wlr/types/wlr_compositor.h>
+#include <wlr/types/wlr_cursor.h>
+#include <wlr/types/wlr_keyboard.h>
+#include <wlr/types/wlr_output.h>
+#include <wlr/types/wlr_output_layout.h>
+#include <wlr/types/wlr_scene.h>
+#include <wlr/types/wlr_seat.h>
+#include <wlr/types/wlr_xcursor_manager.h>
+#include <wlr/types/wlr_xdg_decoration_v1.h>
+#include <wlr/types/wlr_xdg_shell.h>
+#include <wlr/util/box.h>
+#include <xkbcommon/xkbcommon.h>
+#ifdef XWAYLAND
+#include <wlr/xwayland.h>
+#endif
+
+#define LENGTH(a) (sizeof(a) / sizeof((a)[0]))
+/* Placeholder in config.h bindings */
+#define MOD (1u << 31)
+
+struct output_config {
+	char *name; /* connector name, or "*" */
+	bool disable;
+	int width, height, refresh_mhz;
+	float scale;
+	bool has_position;
+	int x, y;
+	int transform; /* enum wl_output_transform, -1 if unset */
+};
+
+struct binding;
+
+/* config.h defaults, overridden by ~/.config/akasha/config */
+struct akasha_config {
+	uint32_t modkey;
+	struct binding *bindings;
+	size_t n_bindings;
+	float bgcolor[4];
+	float border_color[4];
+	int border_width;
+	int repeat_rate, repeat_delay;
+	char *xkb_layout, *xkb_variant, *xkb_options, *xkb_model;
+	enum { XWAYLAND_LAZY, XWAYLAND_EAGER, XWAYLAND_OFF } xwayland;
+	struct output_config *outputs;
+	size_t n_outputs;
+	char **autostart;
+	size_t n_autostart;
+};
+
+struct akasha_server {
+	struct wl_display *wl_display;
+	struct wlr_backend *backend;
+	struct wlr_session *session;
+	struct wlr_renderer *renderer;
+	struct wlr_allocator *allocator;
+	struct wlr_compositor *compositor;
+
+	struct wlr_scene *scene;
+	struct wlr_scene_output_layout *scene_layout;
+	struct wlr_scene_tree *layer_bg;
+	struct wlr_scene_tree *layer_background;
+	struct wlr_scene_tree *layer_bottom;
+	struct wlr_scene_tree *layer_buffers;
+	struct wlr_scene_tree *layer_border;
+	struct wlr_scene_rect *border[4];
+	struct wlr_scene_tree *layer_top;
+	struct wlr_scene_tree *layer_unmanaged;
+	struct wlr_scene_tree *layer_overlay;
+	struct wlr_scene_tree *layer_drag;
+	struct wlr_scene_rect *bg;
+
+	struct wlr_xdg_shell *xdg_shell;
+	struct wl_listener new_xdg_toplevel;
+	struct wl_listener new_xdg_popup;
+	struct wlr_xdg_decoration_manager_v1 *decoration_mgr;
+	struct wl_listener new_decoration;
+
+	struct wlr_layer_shell_v1 *layer_shell;
+	struct wl_listener new_layer_surface;
+	struct wl_list layers;
+	struct wlr_surface *layer_focus; /* layer surface holding the keyboard */
+
+	struct wlr_scene_tree *layer_lock;
+	struct wlr_scene_rect *lock_bg;
+	struct wlr_session_lock_v1 *lock;
+	bool locked;
+	struct wl_listener new_lock;
+	struct wl_listener new_lock_surface;
+	struct wl_listener lock_unlock;
+	struct wl_listener lock_destroy;
+
+	struct wlr_relative_pointer_manager_v1 *relative_pointer_mgr;
+	struct wlr_idle_notifier_v1 *idle_notifier;
+	struct wlr_idle_inhibit_manager_v1 *idle_inhibit_mgr;
+	struct wl_listener new_inhibitor;
+	struct wl_listener request_cursor_shape;
+	struct wl_listener request_activate;
+	struct wlr_gamma_control_manager_v1 *gamma_mgr;
+	struct wl_listener set_gamma;
+
+#ifdef XWAYLAND
+	struct wlr_xwayland *xwayland;
+	struct wl_listener xwayland_ready;
+	struct wl_listener xwayland_new_surface;
+#endif
+
+	struct wl_list buffers; /* MRU order */
+	struct akasha_pane *focused_pane;
+	struct wl_list dialogs; /* most recently focused first */
+	struct akasha_view *focused;
+	unsigned fallback_counter;
+
+	struct wlr_cursor *cursor;
+	struct wlr_xcursor_manager *cursor_mgr;
+	struct wl_listener cursor_motion;
+	struct wl_listener cursor_motion_absolute;
+	struct wl_listener cursor_button;
+	struct wl_listener cursor_axis;
+	struct wl_listener cursor_frame;
+
+	struct wlr_seat *seat;
+	struct wl_listener new_input;
+	struct wl_listener request_cursor;
+	struct wl_listener pointer_focus_change;
+	struct wl_listener request_set_selection;
+	struct wl_listener request_set_primary_selection;
+	struct wl_listener new_virtual_keyboard;
+	struct wl_listener new_virtual_pointer;
+	struct wlr_pointer_constraints_v1 *pointer_constraints;
+	struct wl_listener new_pointer_constraint;
+	struct wl_listener keyboard_focus_change;
+	struct wlr_pointer_constraint_v1 *active_constraint;
+	struct wl_listener drag_destroy;
+	struct wl_listener request_start_drag;
+	struct wl_listener start_drag;
+	struct wl_list keyboards;
+
+	struct wlr_output_layout *output_layout;
+	struct wl_listener layout_change;
+	struct wl_list outputs; /* head is primary */
+	struct wl_listener new_output;
+
+	int ipc_fd;
+	char ipc_path[108];
+	struct wl_event_source *ipc_source;
+	struct wl_list ipc_clients;
+	struct ipc_client *ipc_busy;
+	struct akasha_view *announced; /* last buffer reported as focused */
+
+	struct akasha_config config;
+	struct wlr_output_manager_v1 *output_manager;
+	struct wl_listener output_manager_apply;
+	struct wl_listener output_manager_test;
+
+	pid_t overlay_pid;
+	char overlay_path[4096];
+	struct wl_event_source *overlay_source;
+	struct wl_event_source *overlay_timer;
+	int overlay_failures;
+	time_t overlay_started;
+
+	uint32_t modkey;
+	bool modkey_forced; /* -m given, the config file can't override it */
+	bool mod_tap_armed;
+	bool shutting_down;
+};
+
+struct akasha_output {
+	struct wl_list link;
+	struct akasha_server *server;
+	struct wlr_output *wlr_output;
+	struct wl_listener frame;
+	struct wl_listener request_state;
+	struct wl_listener destroy;
+	bool gamma_dirty;
+	struct akasha_pane *root;
+};
+
+enum pane_split {
+	SPLIT_NONE,
+	SPLIT_HORIZONTAL, /* side by side */
+	SPLIT_VERTICAL,   /* stacked */
+};
+
+/* Emacs-style windows */
+struct akasha_pane {
+	struct akasha_pane *parent;
+	struct akasha_output *output;
+	enum pane_split split;
+	float ratio;
+	struct akasha_pane *first, *second;
+	struct akasha_view *view;
+	struct wlr_box box;
+};
+
+enum view_type {
+	VIEW_XDG,
+#ifdef XWAYLAND
+	VIEW_XWAYLAND,
+#endif
+};
+
+struct akasha_view {
+	struct wl_list link; /* server->buffers or server->dialogs */
+	struct akasha_server *server;
+	enum view_type type;
+	struct wlr_xdg_toplevel *xdg_toplevel;
+#ifdef XWAYLAND
+	struct wlr_xwayland_surface *xsurface;
+	struct wlr_scene_tree *surface_tree;
+	bool unmanaged;
+	bool associated;
+#endif
+	struct wlr_scene_tree *scene_tree;
+	struct wlr_xdg_toplevel_decoration_v1 *decoration;
+
+	bool mapped;
+	bool is_dialog;
+	struct akasha_pane *pane; /* pane showing this buffer, NULL if hidden */
+	int req_w, req_h;         /* last size requested from the client */
+	char *name;
+	char *custom_name; /* set by rename-buffer */
+	unsigned fallback_id;
+
+	struct wl_listener map;
+	struct wl_listener unmap;
+	struct wl_listener destroy;
+	struct wl_listener request_fullscreen;
+	struct wl_listener set_app_id;
+	struct wl_listener set_title;
+	struct wl_listener set_parent;
+
+	struct wl_listener commit;
+	struct wl_listener request_maximize;
+	struct wl_listener decoration_request_mode;
+	struct wl_listener decoration_destroy;
+
+#ifdef XWAYLAND
+	struct wl_listener associate;
+	struct wl_listener dissociate;
+	struct wl_listener request_configure;
+	struct wl_listener request_activate;
+	struct wl_listener set_geometry;
+	struct wl_listener map_request;
+#endif
+};
+
+typedef union {
+	int i;
+	const char *s;
+} Arg;
+
+struct action {
+	const char *name;
+	void (*func)(struct akasha_server *server, const Arg *arg);
+};
+
+struct keybinding {
+	uint32_t mods;
+	xkb_keysym_t keysym;
+	void (*func)(struct akasha_server *server, const Arg *arg);
+	Arg arg;
+};
+
+struct binding {
+	uint32_t mods;
+	xkb_keysym_t keysym;
+	void (*func)(struct akasha_server *server, const Arg *arg);
+	Arg arg;
+	char *owned; /* arg string from the config file */
+};
+
+/* config.c */
+extern const uint32_t default_modkey;
+extern const float bgcolor[4];
+extern const char *const overlay;
+extern const bool restrict_egl_vendor;
+extern const char *const autostart[];
+extern const int border_width;
+extern const float border_color[4];
+extern const int repeat_rate;
+extern const int repeat_delay;
+extern const struct keybinding keys[];
+extern const size_t keys_len;
+
+/* main.c */
+void alog(const char *fmt, ...);
+
+/* constraint.c */
+void constraint_init(struct akasha_server *server);
+void constraint_finish(struct akasha_server *server);
+/* adjusts a pending cursor move to the active constraint, and false if it must NOT move */
+bool constraint_apply(struct akasha_server *server, double *dx, double *dy);
+
+/* supervise.c */
+void child_reset_signals(void);
+void overlay_start(struct akasha_server *server);
+void overlay_stop(struct akasha_server *server);
+
+/* actions.c */
+void spawn(struct akasha_server *server, const Arg *arg);
+void buffer_toggle(struct akasha_server *server, const Arg *arg);
+void buffer_next(struct akasha_server *server, const Arg *arg);
+void buffer_prev(struct akasha_server *server, const Arg *arg);
+void buffer_kill(struct akasha_server *server, const Arg *arg);
+void buffer_list_log(struct akasha_server *server, const Arg *arg);
+void quit(struct akasha_server *server, const Arg *arg);
+void overlay_toggle(struct akasha_server *server, const Arg *arg);
+void reload(struct akasha_server *server, const Arg *arg);
+const struct action *action_find(const char *name);
+
+/* pane.c */
+void split_right(struct akasha_server *server, const Arg *arg);
+void split_below(struct akasha_server *server, const Arg *arg);
+void pane_close(struct akasha_server *server, const Arg *arg);
+void pane_only(struct akasha_server *server, const Arg *arg);
+void pane_next(struct akasha_server *server, const Arg *arg);
+void pane_swap(struct akasha_server *server, const Arg *arg);
+void pane_grow(struct akasha_server *server, const Arg *arg);
+void pane_shrink(struct akasha_server *server, const Arg *arg);
+void focus_left(struct akasha_server *server, const Arg *arg);
+void focus_down(struct akasha_server *server, const Arg *arg);
+void focus_up(struct akasha_server *server, const Arg *arg);
+void focus_right(struct akasha_server *server, const Arg *arg);
+struct akasha_pane *pane_first_leaf(struct akasha_pane *pane);
+struct akasha_pane *pane_at(struct akasha_server *server, double lx, double ly);
+void pane_layout(struct akasha_pane *pane, struct wlr_box box);
+void pane_display(struct akasha_pane *pane, struct akasha_view *view);
+void pane_output_add(struct akasha_output *output);
+void pane_output_remove(struct akasha_output *output);
+struct akasha_view *buffer_first_hidden(struct akasha_server *server);
+
+/* view.c */
+struct akasha_view *view_from_xdg_toplevel(struct wlr_xdg_toplevel *t);
+struct wlr_surface *view_surface(struct akasha_view *view);
+struct wlr_box view_geometry(struct akasha_view *view);
+void view_place(struct akasha_view *view, int x, int y, int w, int h);
+void view_set_maximized(struct akasha_view *view);
+void view_close(struct akasha_view *view);
+struct akasha_view *view_root(struct akasha_view *view);
+struct akasha_view *buffer_current(struct akasha_server *server);
+struct wlr_box primary_box(struct akasha_server *server);
+struct wlr_box output_box(struct akasha_output *output);
+struct wlr_box new_buffer_box(struct akasha_server *server);
+void buffer_show(struct akasha_view *buffer);
+void dialog_center(struct akasha_view *view);
+void buffer_reposition(struct akasha_view *view);
+void arrange(struct akasha_server *server);
+void focus_view(struct akasha_server *server, struct akasha_view *view);
+void refocus(struct akasha_server *server);
+void view_release_children(struct akasha_view *view);
+void view_handle_map(struct akasha_view *view);
+void view_handle_unmap(struct akasha_view *view);
+void view_handle_set_app_id(struct wl_listener *listener, void *data);
+void view_handle_set_title(struct wl_listener *listener, void *data);
+const char *view_title(struct akasha_view *view);
+const char *buffer_rename(struct akasha_view *view, const char *name);
+struct akasha_view *buffer_by_name(struct akasha_server *server, const char *name);
+void view_handle_set_parent(struct wl_listener *listener, void *data);
+
+/* xdg.c */
+void popup_create(struct wlr_xdg_popup *xdg_popup, struct wlr_scene_tree *parent_tree);
+void xdg_init(struct akasha_server *server);
+void xdg_finish(struct akasha_server *server);
+
+/* xwayland.c */
+#ifdef XWAYLAND
+void xwayland_init(struct akasha_server *server);
+void xwayland_finish(struct akasha_server *server);
+#endif
+
+/* input.c */
+void input_init(struct akasha_server *server);
+void input_finish(struct akasha_server *server);
+void input_cursor_refresh(struct akasha_server *server);
+void input_apply_config(struct akasha_server *server);
+
+/* layer.c */
+void layer_init(struct akasha_server *server);
+void layer_finish(struct akasha_server *server);
+void layers_arrange(struct akasha_server *server);
+
+/* session.c */
+void session_init(struct akasha_server *server);
+void session_finish(struct akasha_server *server);
+bool session_locked(struct akasha_server *server);
+void session_lock_arrange(struct akasha_server *server);
+void session_notify_activity(struct akasha_server *server);
+void session_relative_motion(struct akasha_server *server, uint32_t time_msec,
+	double dx, double dy, double udx, double udy);
+
+/* ipc.c */
+bool ipc_init(struct akasha_server *server, const char *wayland_display);
+void ipc_finish(struct akasha_server *server);
+void ipc_event(struct akasha_server *server, const char *const *fields, size_t n);
+
+/* output.c */
+void output_init(struct akasha_server *server);
+void output_finish(struct akasha_server *server);
+void output_configure(struct akasha_output *output);
+void output_manager_update(struct akasha_server *server);
+
+/* config-file.c */
+void config_load(struct akasha_server *server);
+void config_finish(struct akasha_server *server);
+const struct output_config *config_output(struct akasha_server *server, const char *name);
+
+#endif

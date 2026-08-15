@@ -1,0 +1,276 @@
+#include <stdlib.h>
+#include <wlr/types/wlr_cursor_shape_v1.h>
+#include <wlr/types/wlr_data_control_v1.h>
+#include <wlr/types/wlr_ext_data_control_v1.h>
+#include <wlr/types/wlr_ext_image_capture_source_v1.h>
+#include <wlr/types/wlr_ext_image_copy_capture_v1.h>
+#include <wlr/types/wlr_fractional_scale_v1.h>
+#include <wlr/types/wlr_gamma_control_v1.h>
+#include <wlr/types/wlr_idle_inhibit_v1.h>
+#include <wlr/types/wlr_idle_notify_v1.h>
+#include <wlr/types/wlr_presentation_time.h>
+#include <wlr/types/wlr_relative_pointer_v1.h>
+#include <wlr/types/wlr_session_lock_v1.h>
+#include <wlr/types/wlr_single_pixel_buffer_v1.h>
+#include <wlr/types/wlr_xdg_activation_v1.h>
+#include "akasha.h"
+
+static const float lock_color[4] = { 0.0f, 0.0f, 0.0f, 1.0f };
+static const float lock_abandoned_color[4] = { 0.35f, 0.0f, 0.0f, 1.0f };
+
+struct lock_surface {
+	struct akasha_server *server;
+	struct wlr_session_lock_surface_v1 *lock_surface;
+	struct wlr_scene_tree *tree;
+	struct wl_listener map;
+	struct wl_listener destroy;
+};
+
+bool session_locked(struct akasha_server *server) {
+	return server->locked;
+}
+
+static void lock_focus(struct akasha_server *server, struct wlr_surface *surface) {
+	struct wlr_keyboard *kb = wlr_seat_get_keyboard(server->seat);
+	wlr_seat_keyboard_notify_enter(server->seat, surface,
+		kb ? kb->keycodes : NULL, kb ? kb->num_keycodes : 0,
+		kb ? &kb->modifiers : NULL);
+}
+
+void session_lock_arrange(struct akasha_server *server) {
+	if (!server->locked) {
+		return;
+	}
+	struct wlr_box full;
+	wlr_output_layout_get_box(server->output_layout, NULL, &full);
+	wlr_scene_node_set_position(&server->lock_bg->node, full.x, full.y);
+	wlr_scene_rect_set_size(server->lock_bg, full.width, full.height);
+	if (!server->lock) {
+		return;
+	}
+	struct wlr_session_lock_surface_v1 *ls;
+	wl_list_for_each(ls, &server->lock->surfaces, link) {
+		struct wlr_box box;
+		wlr_output_layout_get_box(server->output_layout, ls->output, &box);
+		struct lock_surface *s = ls->data;
+		if (s) {
+			wlr_scene_node_set_position(&s->tree->node, box.x, box.y);
+		}
+		wlr_session_lock_surface_v1_configure(ls, box.width, box.height);
+	}
+}
+
+static void handle_lock_surface_map(struct wl_listener *listener, void *data) {
+	struct lock_surface *s = wl_container_of(listener, s, map);
+	struct wlr_surface *focused = s->server->seat->keyboard_state.focused_surface;
+	if (!focused || !wlr_session_lock_surface_v1_try_from_wlr_surface(focused)) {
+		lock_focus(s->server, s->lock_surface->surface);
+	}
+}
+
+static void handle_lock_surface_destroy(struct wl_listener *listener, void *data) {
+	struct lock_surface *s = wl_container_of(listener, s, destroy);
+	struct akasha_server *server = s->server;
+	wl_list_remove(&s->map.link);
+	wl_list_remove(&s->destroy.link);
+	s->lock_surface->data = NULL;
+	free(s);
+
+	if (server->locked && server->lock) {
+		struct wlr_session_lock_surface_v1 *other;
+		wl_list_for_each(other, &server->lock->surfaces, link) {
+			if (other->data && other->surface->mapped) {
+				lock_focus(server, other->surface);
+				return;
+			}
+		}
+	}
+}
+
+static void handle_new_lock_surface(struct wl_listener *listener, void *data) {
+	struct akasha_server *server = wl_container_of(listener, server, new_lock_surface);
+	struct wlr_session_lock_surface_v1 *ls = data;
+
+	struct lock_surface *s = calloc(1, sizeof(*s));
+	s->server = server;
+	s->lock_surface = ls;
+	s->tree = wlr_scene_subsurface_tree_create(server->layer_lock, ls->surface);
+	ls->data = s;
+	s->map.notify = handle_lock_surface_map;
+	wl_signal_add(&ls->surface->events.map, &s->map);
+	s->destroy.notify = handle_lock_surface_destroy;
+	wl_signal_add(&ls->events.destroy, &s->destroy);
+	session_lock_arrange(server);
+}
+
+static void lock_release(struct akasha_server *server) {
+	wl_list_remove(&server->new_lock_surface.link);
+	wl_list_remove(&server->lock_unlock.link);
+	wl_list_remove(&server->lock_destroy.link);
+	server->lock = NULL;
+}
+
+static void handle_unlock(struct wl_listener *listener, void *data) {
+	struct akasha_server *server = wl_container_of(listener, server, lock_unlock);
+	lock_release(server);
+	server->locked = false;
+	wlr_scene_node_set_enabled(&server->layer_lock->node, false);
+	wlr_seat_keyboard_notify_clear_focus(server->seat);
+	if (server->layer_focus) {
+		lock_focus(server, server->layer_focus);
+	} else {
+		refocus(server);
+	}
+	alog("session unlocked");
+}
+
+/* The locker died without unlocking: stay locked, until another locker takes over. */
+static void handle_lock_destroy(struct wl_listener *listener, void *data) {
+	struct akasha_server *server = wl_container_of(listener, server, lock_destroy);
+	lock_release(server);
+	wlr_scene_rect_set_color(server->lock_bg, lock_abandoned_color);
+	alog("locker exited without unlocking");
+}
+
+static void handle_new_lock(struct wl_listener *listener, void *data) {
+	struct akasha_server *server = wl_container_of(listener, server, new_lock);
+	struct wlr_session_lock_v1 *lock = data;
+	if (server->lock) {
+		wlr_session_lock_v1_destroy(lock);
+		return;
+	}
+	server->lock = lock;
+	server->locked = true;
+	server->new_lock_surface.notify = handle_new_lock_surface;
+	wl_signal_add(&lock->events.new_surface, &server->new_lock_surface);
+	server->lock_unlock.notify = handle_unlock;
+	wl_signal_add(&lock->events.unlock, &server->lock_unlock);
+	server->lock_destroy.notify = handle_lock_destroy;
+	wl_signal_add(&lock->events.destroy, &server->lock_destroy);
+
+	wlr_scene_rect_set_color(server->lock_bg, lock_color);
+	wlr_scene_node_set_enabled(&server->layer_lock->node, true);
+	wlr_seat_keyboard_notify_clear_focus(server->seat);
+	session_lock_arrange(server);
+	/* The transparent background goes up in the same frame, so nothing leaks */
+	wlr_session_lock_v1_send_locked(lock);
+	alog("session locked");
+}
+
+static void handle_request_activate(struct wl_listener *listener, void *data) {
+	struct akasha_server *server = wl_container_of(listener, server, request_activate);
+	struct wlr_xdg_activation_v1_request_activate_event *event = data;
+	/* Needed so apps can't jump in front on their own. */
+	if (!event->token->seat || server->locked) {
+		return;
+	}
+	struct wlr_xdg_toplevel *t = wlr_xdg_toplevel_try_from_wlr_surface(event->surface);
+	struct akasha_view *view = t ? view_from_xdg_toplevel(t) : NULL;
+	if (view && view->mapped) {
+		buffer_show(view_root(view));
+	}
+}
+
+static void handle_cursor_shape(struct wl_listener *listener, void *data) {
+	struct akasha_server *server = wl_container_of(listener, server, request_cursor_shape);
+	struct wlr_cursor_shape_manager_v1_request_set_shape_event *event = data;
+	if (event->seat_client == server->seat->pointer_state.focused_client) {
+		wlr_cursor_set_xcursor(server->cursor, server->cursor_mgr,
+			wlr_cursor_shape_v1_name(event->shape));
+	}
+}
+
+struct inhibitor {
+	struct akasha_server *server;
+	struct wl_listener destroy;
+};
+
+static void handle_inhibitor_destroy(struct wl_listener *listener, void *data) {
+	struct inhibitor *in = wl_container_of(listener, in, destroy);
+	struct akasha_server *server = in->server;
+	wl_list_remove(&in->destroy.link);
+	free(in);
+	/* The inhibitor is still in the list while their destroy signal runs */
+	wlr_idle_notifier_v1_set_inhibited(server->idle_notifier,
+		wl_list_length(&server->idle_inhibit_mgr->inhibitors) > 1);
+}
+
+static void handle_new_inhibitor(struct wl_listener *listener, void *data) {
+	struct akasha_server *server = wl_container_of(listener, server, new_inhibitor);
+	struct wlr_idle_inhibitor_v1 *inhibitor = data;
+	struct inhibitor *in = calloc(1, sizeof(*in));
+	in->server = server;
+	in->destroy.notify = handle_inhibitor_destroy;
+	wl_signal_add(&inhibitor->events.destroy, &in->destroy);
+	wlr_idle_notifier_v1_set_inhibited(server->idle_notifier, true);
+}
+
+static void handle_set_gamma(struct wl_listener *listener, void *data) {
+	struct akasha_server *server = wl_container_of(listener, server, set_gamma);
+	struct wlr_gamma_control_manager_v1_set_gamma_event *event = data;
+	struct akasha_output *output;
+	wl_list_for_each(output, &server->outputs, link) {
+		if (output->wlr_output == event->output) {
+			output->gamma_dirty = true;
+			wlr_output_schedule_frame(event->output);
+		}
+	}
+}
+
+void session_notify_activity(struct akasha_server *server) {
+	wlr_idle_notifier_v1_notify_activity(server->idle_notifier, server->seat);
+}
+
+void session_relative_motion(struct akasha_server *server, uint32_t time_msec,
+		double dx, double dy, double udx, double udy) {
+	wlr_relative_pointer_manager_v1_send_relative_motion(server->relative_pointer_mgr,
+		server->seat, (uint64_t)time_msec * 1000, dx, dy, udx, udy);
+}
+
+void session_init(struct akasha_server *server) {
+	struct wl_display *d = server->wl_display;
+
+	wlr_data_control_manager_v1_create(d);
+	wlr_ext_data_control_manager_v1_create(d, 1);
+	wlr_presentation_create(d, server->backend, 2);
+	wlr_single_pixel_buffer_manager_v1_create(d);
+	wlr_fractional_scale_manager_v1_create(d, 1);
+	wlr_ext_image_copy_capture_manager_v1_create(d, 1);
+	wlr_ext_output_image_capture_source_manager_v1_create(d, 1);
+	server->relative_pointer_mgr = wlr_relative_pointer_manager_v1_create(d);
+
+	server->idle_notifier = wlr_idle_notifier_v1_create(d);
+	server->idle_inhibit_mgr = wlr_idle_inhibit_v1_create(d);
+	server->new_inhibitor.notify = handle_new_inhibitor;
+	wl_signal_add(&server->idle_inhibit_mgr->events.new_inhibitor, &server->new_inhibitor);
+
+	struct wlr_cursor_shape_manager_v1 *shape = wlr_cursor_shape_manager_v1_create(d, 1);
+	server->request_cursor_shape.notify = handle_cursor_shape;
+	wl_signal_add(&shape->events.request_set_shape, &server->request_cursor_shape);
+
+	struct wlr_xdg_activation_v1 *activation = wlr_xdg_activation_v1_create(d);
+	server->request_activate.notify = handle_request_activate;
+	wl_signal_add(&activation->events.request_activate, &server->request_activate);
+
+	server->gamma_mgr = wlr_gamma_control_manager_v1_create(d);
+	server->set_gamma.notify = handle_set_gamma;
+	wl_signal_add(&server->gamma_mgr->events.set_gamma, &server->set_gamma);
+
+	server->layer_lock = wlr_scene_tree_create(&server->scene->tree);
+	server->lock_bg = wlr_scene_rect_create(server->layer_lock, 0, 0, lock_color);
+	wlr_scene_node_set_enabled(&server->layer_lock->node, false);
+	struct wlr_session_lock_manager_v1 *lock_mgr = wlr_session_lock_manager_v1_create(d);
+	server->new_lock.notify = handle_new_lock;
+	wl_signal_add(&lock_mgr->events.new_lock, &server->new_lock);
+}
+
+void session_finish(struct akasha_server *server) {
+	if (server->lock) {
+		lock_release(server);
+	}
+	wl_list_remove(&server->new_inhibitor.link);
+	wl_list_remove(&server->request_cursor_shape.link);
+	wl_list_remove(&server->request_activate.link);
+	wl_list_remove(&server->set_gamma.link);
+	wl_list_remove(&server->new_lock.link);
+}

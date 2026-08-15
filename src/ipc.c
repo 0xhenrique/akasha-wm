@@ -1,0 +1,345 @@
+#define _GNU_SOURCE
+#include <errno.h>
+#include <fcntl.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/socket.h>
+#include <sys/un.h>
+#include <unistd.h>
+#include "akasha.h"
+
+#define IPC_LINE_MAX 4096
+#define IPC_OUT_MAX (1 << 20)
+
+struct ipc_client {
+	struct wl_list link;
+	struct akasha_server *server;
+	int fd;
+	struct wl_event_source *source;
+	char in[IPC_LINE_MAX];
+	size_t in_len;
+	char *out;
+	size_t out_len, out_cap;
+	bool subscribed;
+	bool dead;
+};
+
+static void client_destroy(struct ipc_client *client) {
+	wl_event_source_remove(client->source);
+	close(client->fd);
+	wl_list_remove(&client->link);
+	free(client->out);
+	free(client);
+}
+
+static void client_update_mask(struct ipc_client *client) {
+	uint32_t mask = WL_EVENT_READABLE;
+	if (client->out_len > 0) {
+		mask |= WL_EVENT_WRITABLE;
+	}
+	wl_event_source_fd_update(client->source, mask);
+}
+
+static void client_flush(struct ipc_client *client) {
+	while (client->out_len > 0 && !client->dead) {
+		ssize_t n = write(client->fd, client->out, client->out_len);
+		if (n < 0) {
+			if (errno == EAGAIN || errno == EINTR) {
+				break;
+			}
+			client->dead = true;
+			return;
+		}
+		memmove(client->out, client->out + n, client->out_len - n);
+		client->out_len -= n;
+	}
+	if (!client->dead) {
+		client_update_mask(client);
+	}
+}
+
+static bool client_reap(struct ipc_client *client) {
+	if (client->dead && client != client->server->ipc_busy) {
+		client_destroy(client);
+		return true;
+	}
+	return false;
+}
+
+static bool client_queue(struct ipc_client *client, const char *data, size_t len) {
+	if (client->dead) {
+		return false;
+	}
+	if (client->out_len + len > IPC_OUT_MAX) {
+		/* a subscriber that stopped reading */
+		client->dead = true;
+		return false;
+	}
+	if (client->out_len + len > client->out_cap) {
+		size_t cap = client->out_cap ? client->out_cap : 256;
+		while (cap < client->out_len + len) {
+			cap *= 2;
+		}
+		char *out = realloc(client->out, cap);
+		if (!out) {
+			client->dead = true;
+			return false;
+		}
+		client->out = out;
+		client->out_cap = cap;
+	}
+	memcpy(client->out + client->out_len, data, len);
+	client->out_len += len;
+	return true;
+}
+
+static bool client_send(struct ipc_client *client, const char *const *fields, size_t n) {
+	char line[IPC_LINE_MAX];
+	size_t len = 0;
+	for (size_t i = 0; i < n && len < sizeof(line) - 1; i++) {
+		if (i > 0) {
+			line[len++] = '\t';
+		}
+		for (const char *p = fields[i] ? fields[i] : ""; *p && len < sizeof(line) - 1; p++) {
+			line[len++] = (*p == '\t' || *p == '\n') ? ' ' : *p;
+		}
+	}
+	line[len++] = '\n';
+	return client_queue(client, line, len);
+}
+
+static bool reply_ok(struct ipc_client *client) {
+	const char *f[] = { "ok" };
+	return client_send(client, f, 1);
+}
+
+static bool reply_error(struct ipc_client *client, const char *msg) {
+	const char *f[] = { "error", msg };
+	return client_send(client, f, 2);
+}
+
+static void handle_command(struct ipc_client *client, char *line) {
+	struct akasha_server *server = client->server;
+	char *arg = strchr(line, ' ');
+	if (arg) {
+		*arg++ = '\0';
+		while (*arg == ' ') {
+			arg++;
+		}
+		if (*arg == '\0') {
+			arg = NULL;
+		}
+	}
+
+	if (strcmp(line, "list") == 0) {
+		struct akasha_view *view;
+		struct akasha_view *current = buffer_current(server);
+		wl_list_for_each(view, &server->buffers, link) {
+			const char *title = view_title(view);
+			const char *f[] = { view->name,
+				view == current ? "current" : view->pane ? "visible" : "hidden",
+				title ? title : "" };
+			client_send(client, f, 3);
+		}
+		reply_ok(client);
+		return;
+	}
+	if (strcmp(line, "switch") == 0) {
+		struct akasha_view *view = arg ? buffer_by_name(server, arg) : NULL;
+		if (!view) {
+			reply_error(client, "no such buffer");
+			return;
+		}
+		buffer_show(view);
+		reply_ok(client);
+		return;
+	}
+	if (strcmp(line, "close") == 0) {
+		struct akasha_view *view = arg ? buffer_by_name(server, arg) : server->focused;
+		if (!view) {
+			reply_error(client, arg ? "no such buffer" : "nothing focused");
+			return;
+		}
+		view_close(view);
+		reply_ok(client);
+		return;
+	}
+	if (strcmp(line, "spawn") == 0) {
+		if (!arg) {
+			reply_error(client, "missing command");
+			return;
+		}
+		Arg a = { .s = arg };
+		spawn(server, &a);
+		reply_ok(client);
+		return;
+	}
+	if (strcmp(line, "rename") == 0) {
+		/* "rename NEW" for the focused buffer, "rename OLD<TAB>NEW" for another */
+		char *tab = arg ? strchr(arg, '\t') : NULL;
+		struct akasha_view *view;
+		if (tab) {
+			*tab = '\0';
+			view = buffer_by_name(server, arg);
+		} else {
+			view = buffer_current(server);
+		}
+		if (!view) {
+			reply_error(client, tab ? "no such buffer" : "no current buffer");
+			return;
+		}
+		const char *err = buffer_rename(view, tab ? tab + 1 : (arg ? arg : ""));
+		if (err) {
+			reply_error(client, err);
+			return;
+		}
+		reply_ok(client);
+		return;
+	}
+	if (strcmp(line, "subscribe") == 0) {
+		client->subscribed = true;
+		reply_ok(client);
+		return;
+	}
+
+	const struct action *action = action_find(line);
+	if (!action) {
+		reply_error(client, "unknown command");
+		return;
+	}
+	Arg a = { .s = arg };
+	action->func(server, &a);
+	reply_ok(client);
+}
+
+static void client_read(struct ipc_client *client) {
+	ssize_t n = read(client->fd, client->in + client->in_len,
+		sizeof(client->in) - client->in_len);
+	if (n == 0 || (n < 0 && errno != EAGAIN && errno != EINTR)) {
+		client->dead = true;
+		return;
+	}
+	if (n < 0) {
+		return;
+	}
+	client->in_len += n;
+
+	char *start = client->in;
+	char *nl;
+	while (!client->dead &&
+			(nl = memchr(start, '\n', client->in + client->in_len - start))) {
+		*nl = '\0';
+		if (nl > start && nl[-1] == '\r') {
+			nl[-1] = '\0';
+		}
+		if (*start) {
+			handle_command(client, start);
+		}
+		start = nl + 1;
+	}
+	client->in_len -= start - client->in;
+	memmove(client->in, start, client->in_len);
+	if (client->in_len == sizeof(client->in)) {
+		reply_error(client, "line too long");
+		client_flush(client);
+		client->dead = true;
+	}
+}
+
+static int handle_client_event(int fd, uint32_t mask, void *data) {
+	struct ipc_client *client = data;
+	struct akasha_server *server = client->server;
+
+	server->ipc_busy = client;
+	if (mask & (WL_EVENT_ERROR | WL_EVENT_HANGUP)) {
+		client->dead = true;
+	}
+	if (!client->dead && (mask & WL_EVENT_READABLE)) {
+		client_read(client);
+	}
+	client_flush(client);
+	server->ipc_busy = NULL;
+	client_reap(client);
+	return 0;
+}
+
+static int handle_accept(int fd, uint32_t mask, void *data) {
+	struct akasha_server *server = data;
+	int cfd = accept4(fd, NULL, NULL, SOCK_CLOEXEC | SOCK_NONBLOCK);
+	if (cfd < 0) {
+		return 0;
+	}
+	struct ipc_client *client = calloc(1, sizeof(*client));
+	if (!client) {
+		close(cfd);
+		return 0;
+	}
+	client->server = server;
+	client->fd = cfd;
+	client->source = wl_event_loop_add_fd(wl_display_get_event_loop(server->wl_display),
+		cfd, WL_EVENT_READABLE, handle_client_event, client);
+	wl_list_insert(&server->ipc_clients, &client->link);
+	return 0;
+}
+
+void ipc_event(struct akasha_server *server, const char *const *fields, size_t n) {
+	struct ipc_client *client, *tmp;
+	wl_list_for_each_safe(client, tmp, &server->ipc_clients, link) {
+		if (client->subscribed && !client->dead) {
+			client_send(client, fields, n);
+			client_flush(client);
+			client_reap(client);
+		}
+	}
+}
+
+bool ipc_init(struct akasha_server *server, const char *wayland_display) {
+	wl_list_init(&server->ipc_clients);
+	server->ipc_fd = -1;
+
+	const char *dir = getenv("XDG_RUNTIME_DIR");
+	if (!dir) {
+		alog("XDG_RUNTIME_DIR not set; IPC disabled");
+		return false;
+	}
+	struct sockaddr_un addr = { .sun_family = AF_UNIX };
+	int len = snprintf(addr.sun_path, sizeof(addr.sun_path), "%s/akasha-%s.sock",
+		dir, wayland_display);
+	if (len < 0 || (size_t)len >= sizeof(addr.sun_path)) {
+		alog("IPC socket path too long; IPC disabled");
+		return false;
+	}
+
+	int fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
+	if (fd < 0) {
+		alog("IPC socket: %s", strerror(errno));
+		return false;
+	}
+
+	unlink(addr.sun_path);
+	if (bind(fd, (struct sockaddr *)&addr, sizeof(addr)) < 0 || listen(fd, 8) < 0) {
+		alog("IPC bind %s: %s", addr.sun_path, strerror(errno));
+		close(fd);
+		return false;
+	}
+
+	server->ipc_fd = fd;
+	memcpy(server->ipc_path, addr.sun_path, sizeof(addr.sun_path));
+	server->ipc_source = wl_event_loop_add_fd(wl_display_get_event_loop(server->wl_display),
+		fd, WL_EVENT_READABLE, handle_accept, server);
+	setenv("AKASHA_SOCKET", server->ipc_path, true);
+	return true;
+}
+
+void ipc_finish(struct akasha_server *server) {
+	struct ipc_client *client, *tmp;
+	wl_list_for_each_safe(client, tmp, &server->ipc_clients, link) {
+		client_destroy(client);
+	}
+	if (server->ipc_fd >= 0) {
+		wl_event_source_remove(server->ipc_source);
+		close(server->ipc_fd);
+		unlink(server->ipc_path);
+	}
+}

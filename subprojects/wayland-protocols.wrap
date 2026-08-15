@@ -1,0 +1,7 @@
+[wrap-git]
+url = https://gitlab.freedesktop.org/wayland/wayland-protocols.git
+revision = 1.50
+depth = 1
+
+[provide]
+dependency_names = wayland-protocols

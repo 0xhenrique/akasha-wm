@@ -1,0 +1,9 @@
+[wrap-git]
+# Optional wlroots dependency (DRM plane offloading). Pinned to the commit
+# we build against: v0.5.0-14-gc4226a7.
+url = https://gitlab.freedesktop.org/emersion/libliftoff.git
+revision = c4226a79b7a52f59bb51789b1eda112658609125
+depth = 1
+
+[provide]
+dependency_names = libliftoff

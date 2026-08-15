@@ -1,0 +1,133 @@
+/*
+ * akasha-test-clip: clipboard through ext-data-control.
+ *   set TEXT   owns the clipboard until someone else copies
+ *   get        prints the clipboard text
+ */
+#define _GNU_SOURCE
+#include <stdbool.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+#include <wayland-client.h>
+#include "ext-data-control-v1-client-protocol.h"
+
+static struct wl_seat *seat;
+static struct ext_data_control_manager_v1 *manager;
+static const char *text;
+static bool done, has_text;
+static struct ext_data_control_offer_v1 *selection;
+
+static void global(void *d, struct wl_registry *r, uint32_t name, const char *iface,
+		uint32_t version) {
+	if (strcmp(iface, wl_seat_interface.name) == 0 && !seat) {
+		seat = wl_registry_bind(r, name, &wl_seat_interface, 1);
+	} else if (strcmp(iface, ext_data_control_manager_v1_interface.name) == 0) {
+		manager = wl_registry_bind(r, name, &ext_data_control_manager_v1_interface, 1);
+	}
+}
+
+static void global_remove(void *d, struct wl_registry *r, uint32_t name) {
+}
+
+static const struct wl_registry_listener registry_listener = { global, global_remove };
+
+static void source_send(void *d, struct ext_data_control_source_v1 *s, const char *mime, int32_t fd) {
+	if (write(fd, text, strlen(text)) < 0) {
+		perror("write");
+	}
+	close(fd);
+}
+
+static void source_cancelled(void *d, struct ext_data_control_source_v1 *s) {
+	done = true;
+}
+
+static const struct ext_data_control_source_v1_listener source_listener = {
+	source_send, source_cancelled,
+};
+
+static void offer_mime(void *d, struct ext_data_control_offer_v1 *o, const char *mime) {
+	if (strcmp(mime, "text/plain;charset=utf-8") == 0) {
+		has_text = true;
+	}
+}
+
+static const struct ext_data_control_offer_v1_listener offer_listener = { offer_mime };
+
+static void device_data_offer(void *d, struct ext_data_control_device_v1 *dev,
+		struct ext_data_control_offer_v1 *o) {
+	has_text = false;
+	ext_data_control_offer_v1_add_listener(o, &offer_listener, NULL);
+}
+
+static void device_selection(void *d, struct ext_data_control_device_v1 *dev,
+		struct ext_data_control_offer_v1 *o) {
+	selection = o;
+	done = true;
+}
+
+static void device_finished(void *d, struct ext_data_control_device_v1 *dev) {
+	done = true;
+}
+
+static void device_primary(void *d, struct ext_data_control_device_v1 *dev,
+		struct ext_data_control_offer_v1 *o) {
+}
+
+static const struct ext_data_control_device_v1_listener device_listener = {
+	device_data_offer, device_selection, device_finished, device_primary,
+};
+
+int main(int argc, char *argv[]) {
+	if (argc < 2 || (strcmp(argv[1], "set") == 0 && argc < 3)) {
+		fprintf(stderr, "usage: clip set TEXT | clip get\n");
+		return 2;
+	}
+	struct wl_display *display = wl_display_connect(NULL);
+	if (!display) {
+		return 1;
+	}
+	wl_registry_add_listener(wl_display_get_registry(display), &registry_listener, NULL);
+	wl_display_roundtrip(display);
+	if (!seat || !manager) {
+		fprintf(stderr, "clip: data control unsupported\n");
+		return 1;
+	}
+	struct ext_data_control_device_v1 *device =
+		ext_data_control_manager_v1_get_data_device(manager, seat);
+
+	if (strcmp(argv[1], "set") == 0) {
+		text = argv[2];
+		struct ext_data_control_source_v1 *source =
+			ext_data_control_manager_v1_create_data_source(manager);
+		ext_data_control_source_v1_add_listener(source, &source_listener, NULL);
+		ext_data_control_source_v1_offer(source, "text/plain;charset=utf-8");
+		ext_data_control_source_v1_offer(source, "text/plain");
+		ext_data_control_device_v1_set_selection(device, source);
+		while (!done && wl_display_dispatch(display) != -1) {
+		}
+		return 0;
+	}
+
+	ext_data_control_device_v1_add_listener(device, &device_listener, NULL);
+	while (!done && wl_display_dispatch(display) != -1) {
+	}
+	if (!selection || !has_text) {
+		return 1;
+	}
+	int fds[2];
+	if (pipe(fds) < 0) {
+		return 1;
+	}
+	ext_data_control_offer_v1_receive(selection, "text/plain;charset=utf-8", fds[1]);
+	close(fds[1]);
+	wl_display_flush(display);
+	char buf[4096];
+	ssize_t n;
+	while ((n = read(fds[0], buf, sizeof(buf))) > 0) {
+		fwrite(buf, 1, n, stdout);
+	}
+	printf("\n");
+	return 0;
+}

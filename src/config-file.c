@@ -1,0 +1,383 @@
+#define _GNU_SOURCE
+#include <ctype.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <strings.h>
+#include <wlr/util/log.h>
+#include "akasha.h"
+
+static void binding_free(struct binding *b) {
+	free(b->owned);
+	b->owned = NULL;
+}
+
+static void config_clear(struct akasha_config *c) {
+	for (size_t i = 0; i < c->n_bindings; i++) {
+		binding_free(&c->bindings[i]);
+	}
+	free(c->bindings);
+	for (size_t i = 0; i < c->n_outputs; i++) {
+		free(c->outputs[i].name);
+	}
+	free(c->outputs);
+	for (size_t i = 0; i < c->n_autostart; i++) {
+		free(c->autostart[i]);
+	}
+	free(c->autostart);
+	free(c->xkb_layout);
+	free(c->xkb_variant);
+	free(c->xkb_options);
+	free(c->xkb_model);
+	memset(c, 0, sizeof(*c));
+}
+
+static void config_defaults(struct akasha_config *c) {
+	c->modkey = default_modkey;
+	memcpy(c->bgcolor, bgcolor, sizeof(c->bgcolor));
+	memcpy(c->border_color, border_color, sizeof(c->border_color));
+	c->border_width = border_width;
+	c->repeat_rate = repeat_rate;
+	c->repeat_delay = repeat_delay;
+	c->bindings = calloc(keys_len, sizeof(struct binding));
+	for (size_t i = 0; i < keys_len; i++) {
+		c->bindings[i] = (struct binding){ keys[i].mods, keys[i].keysym, keys[i].func, keys[i].arg, NULL };
+	}
+	c->n_bindings = keys_len;
+	for (size_t i = 0; autostart[i]; i++) {
+		c->autostart = realloc(c->autostart, (c->n_autostart + 1) * sizeof(char *));
+		c->autostart[c->n_autostart++] = strdup(autostart[i]);
+	}
+}
+
+static bool parse_mod(const char *s, uint32_t *mod) {
+	static const struct { const char *name; uint32_t mod; } mods[] = {
+		{ "MOD", MOD }, { "Super", WLR_MODIFIER_LOGO }, { "Logo", WLR_MODIFIER_LOGO },
+		{ "Mod4", WLR_MODIFIER_LOGO }, { "Alt", WLR_MODIFIER_ALT }, { "Mod1", WLR_MODIFIER_ALT },
+		{ "Ctrl", WLR_MODIFIER_CTRL }, { "Control", WLR_MODIFIER_CTRL },
+		{ "Shift", WLR_MODIFIER_SHIFT },
+	};
+	for (size_t i = 0; i < LENGTH(mods); i++) {
+		if (strcasecmp(s, mods[i].name) == 0) {
+			*mod = mods[i].mod;
+			return true;
+		}
+	}
+	return false;
+}
+
+/* "MOD+Shift+q" -> modifiers and keysym. Shifted letters become uppercase, as xkb reports them. */
+static bool parse_combo(char *combo, uint32_t *mods, xkb_keysym_t *sym) {
+	*mods = 0;
+	char *save, *tok = strtok_r(combo, "+", &save), *last = NULL;
+	while (tok) {
+		if (last) {
+			uint32_t m;
+			if (!parse_mod(last, &m)) {
+				return false;
+			}
+			*mods |= m;
+		}
+		last = tok;
+		tok = strtok_r(NULL, "+", &save);
+	}
+	if (!last) {
+		return false;
+	}
+	*sym = xkb_keysym_from_name(last, XKB_KEYSYM_NO_FLAGS);
+	if (*sym == XKB_KEY_NoSymbol) {
+		*sym = xkb_keysym_from_name(last, XKB_KEYSYM_CASE_INSENSITIVE);
+	}
+	if (*sym != XKB_KEY_NoSymbol && (*mods & WLR_MODIFIER_SHIFT)) {
+		*sym = xkb_keysym_to_upper(*sym);
+	}
+	return *sym != XKB_KEY_NoSymbol;
+}
+
+static bool parse_color(const char *s, float out[4]) {
+	if (*s == '#') {
+		s++;
+	}
+	size_t len = strlen(s);
+	if (len != 6 && len != 8) {
+		return false;
+	}
+	unsigned long v = strtoul(s, NULL, 16);
+	if (len == 6) {
+		v = (v << 8) | 0xff;
+	}
+	for (int i = 0; i < 4; i++) {
+		out[i] = ((v >> (24 - 8 * i)) & 0xff) / 255.0f;
+	}
+	return true;
+}
+
+static void bind_set(struct akasha_config *c, uint32_t mods, xkb_keysym_t sym,
+		const struct action *action, const char *arg) {
+	struct binding *b = NULL;
+	for (size_t i = 0; i < c->n_bindings; i++) {
+		if (c->bindings[i].mods == mods && c->bindings[i].keysym == sym) {
+			b = &c->bindings[i];
+			binding_free(b);
+			break;
+		}
+	}
+	if (!b) {
+		c->bindings = realloc(c->bindings, (c->n_bindings + 1) * sizeof(struct binding));
+		b = &c->bindings[c->n_bindings++];
+	}
+	*b = (struct binding){ mods, sym, action->func, { 0 }, arg ? strdup(arg) : NULL };
+	b->arg.s = b->owned;
+}
+
+static void bind_remove(struct akasha_config *c, uint32_t mods, xkb_keysym_t sym) {
+	for (size_t i = 0; i < c->n_bindings; i++) {
+		if (c->bindings[i].mods == mods && c->bindings[i].keysym == sym) {
+			binding_free(&c->bindings[i]);
+			memmove(&c->bindings[i], &c->bindings[i + 1],
+				(c->n_bindings - i - 1) * sizeof(struct binding));
+			c->n_bindings--;
+			return;
+		}
+	}
+}
+
+static struct output_config *output_config_get(struct akasha_config *c, const char *name) {
+	for (size_t i = 0; i < c->n_outputs; i++) {
+		if (strcmp(c->outputs[i].name, name) == 0) {
+			return &c->outputs[i];
+		}
+	}
+	c->outputs = realloc(c->outputs, (c->n_outputs + 1) * sizeof(struct output_config));
+	struct output_config *oc = &c->outputs[c->n_outputs++];
+	*oc = (struct output_config){ .name = strdup(name), .transform = -1 };
+	return oc;
+}
+
+static bool parse_transform(const char *s, int *out) {
+	static const char *names[] = {
+		"normal", "90", "180", "270", "flipped", "flipped-90", "flipped-180", "flipped-270",
+	};
+	for (int i = 0; i < (int)LENGTH(names); i++) {
+		if (strcmp(s, names[i]) == 0) {
+			*out = i;
+			return true;
+		}
+	}
+	return false;
+}
+
+/* output NAME [disable] [mode WxH[@Hz]] [scale S] [position X,Y] [transform T] */
+static bool parse_output(struct akasha_config *c, char *rest) {
+	char *save, *name = strtok_r(rest, " \t", &save);
+	if (!name) {
+		return false;
+	}
+	struct output_config *oc = output_config_get(c, name);
+	char *key;
+	while ((key = strtok_r(NULL, " \t", &save))) {
+		if (strcmp(key, "disable") == 0) {
+			oc->disable = true;
+			continue;
+		}
+		if (strcmp(key, "enable") == 0) {
+			oc->disable = false;
+			continue;
+		}
+		char *val = strtok_r(NULL, " \t", &save);
+		if (!val) {
+			return false;
+		}
+		if (strcmp(key, "mode") == 0) {
+			float hz = 0;
+			if (sscanf(val, "%dx%d@%f", &oc->width, &oc->height, &hz) < 2) {
+				return false;
+			}
+			oc->refresh_mhz = (int)(hz * 1000);
+		} else if (strcmp(key, "scale") == 0) {
+			oc->scale = strtof(val, NULL);
+		} else if (strcmp(key, "position") == 0) {
+			if (sscanf(val, "%d,%d", &oc->x, &oc->y) != 2) {
+				return false;
+			}
+			oc->has_position = true;
+		} else if (strcmp(key, "transform") == 0) {
+			if (!parse_transform(val, &oc->transform)) {
+				return false;
+			}
+		} else {
+			return false;
+		}
+	}
+	return true;
+}
+
+static bool parse_keyboard(struct akasha_config *c, char *rest) {
+	char *save, *tok = strtok_r(rest, " \t", &save);
+	for (; tok; tok = strtok_r(NULL, " \t", &save)) {
+		char *eq = strchr(tok, '=');
+		if (!eq) {
+			return false;
+		}
+		*eq++ = '\0';
+		char **field = strcmp(tok, "layout") == 0 ? &c->xkb_layout :
+			strcmp(tok, "variant") == 0 ? &c->xkb_variant :
+			strcmp(tok, "options") == 0 ? &c->xkb_options :
+			strcmp(tok, "model") == 0 ? &c->xkb_model : NULL;
+		if (!field) {
+			return false;
+		}
+		free(*field);
+		*field = strdup(eq);
+	}
+	return true;
+}
+
+static bool parse_line(struct akasha_server *server, struct akasha_config *c, char *line) {
+	char *cmd = line + strspn(line, " \t");
+	char *rest = cmd + strcspn(cmd, " \t");
+	if (*rest) {
+		*rest++ = '\0';
+		rest += strspn(rest, " \t");
+	}
+	char *end = rest + strlen(rest);
+	while (end > rest && isspace((unsigned char)end[-1])) {
+		*--end = '\0';
+	}
+
+	if (strcmp(cmd, "modkey") == 0) {
+		uint32_t m;
+		if (!parse_mod(rest, &m) || m == MOD || m == WLR_MODIFIER_SHIFT) {
+			return false;
+		}
+		c->modkey = m;
+		return true;
+	}
+	if (strcmp(cmd, "bind") == 0 || strcmp(cmd, "unbind") == 0) {
+		char *combo = rest, *action_name = rest + strcspn(rest, " \t");
+		if (*action_name) {
+			*action_name++ = '\0';
+			action_name += strspn(action_name, " \t");
+		}
+		uint32_t mods;
+		xkb_keysym_t sym;
+		if (!parse_combo(combo, &mods, &sym)) {
+			return false;
+		}
+		if (strcmp(cmd, "unbind") == 0) {
+			bind_remove(c, mods, sym);
+			return true;
+		}
+		char *arg = action_name + strcspn(action_name, " \t");
+		if (*arg) {
+			*arg++ = '\0';
+			arg += strspn(arg, " \t");
+		}
+		const struct action *action = action_find(action_name);
+		if (!action || (strcmp(action_name, "spawn") == 0 && !*arg)) {
+			return false;
+		}
+		bind_set(c, mods, sym, action, *arg ? arg : NULL);
+		return true;
+	}
+	if (strcmp(cmd, "autostart") == 0 && *rest) {
+		c->autostart = realloc(c->autostart, (c->n_autostart + 1) * sizeof(char *));
+		c->autostart[c->n_autostart++] = strdup(rest);
+		return true;
+	}
+	if (strcmp(cmd, "background") == 0) {
+		return parse_color(rest, c->bgcolor);
+	}
+	if (strcmp(cmd, "border") == 0) {
+		char *color = rest + strcspn(rest, " \t");
+		if (*color) {
+			*color++ = '\0';
+		}
+		c->border_width = atoi(rest);
+		return !*color || parse_color(color + strspn(color, " \t"), c->border_color);
+	}
+	if (strcmp(cmd, "xwayland") == 0) {
+		if (strcmp(rest, "lazy") == 0) {
+			c->xwayland = XWAYLAND_LAZY;
+		} else if (strcmp(rest, "eager") == 0) {
+			c->xwayland = XWAYLAND_EAGER;
+		} else if (strcmp(rest, "off") == 0) {
+			c->xwayland = XWAYLAND_OFF;
+		} else {
+			return false;
+		}
+		return true;
+	}
+	if (strcmp(cmd, "repeat") == 0) {
+		return sscanf(rest, "%d %d", &c->repeat_rate, &c->repeat_delay) == 2;
+	}
+	if (strcmp(cmd, "keyboard") == 0) {
+		return parse_keyboard(c, rest);
+	}
+	if (strcmp(cmd, "output") == 0) {
+		return parse_output(c, rest);
+	}
+	return false;
+}
+
+static FILE *config_open(char *path, size_t size) {
+	const char *xdg = getenv("XDG_CONFIG_HOME");
+	const char *home = getenv("HOME");
+	if (xdg && *xdg) {
+		snprintf(path, size, "%s/akasha/config", xdg);
+	} else if (home) {
+		snprintf(path, size, "%s/.config/akasha/config", home);
+	} else {
+		return NULL;
+	}
+	return fopen(path, "r");
+}
+
+void config_load(struct akasha_server *server) {
+	struct akasha_config c = { 0 };
+	config_defaults(&c);
+	char path[4096];
+	FILE *f = config_open(path, sizeof(path));
+	if (f) {
+		char *line = NULL;
+		size_t cap = 0;
+		int lineno = 0;
+		while (getline(&line, &cap, f) > 0) {
+			lineno++;
+			line[strcspn(line, "\n")] = '\0';
+			char *p = line + strspn(line, " \t");
+			if (*p == '\0' || *p == '#') {
+				continue;
+			}
+			char *copy = strdup(p);
+			if (!parse_line(server, &c, p)) {
+				alog("%s:%d: cannot parse: %s", path, lineno, copy);
+			}
+			free(copy);
+		}
+		free(line);
+		fclose(f);
+	}
+	config_clear(&server->config);
+	server->config = c;
+	if (!server->modkey_forced) {
+		server->modkey = c.modkey;
+	}
+}
+
+void config_finish(struct akasha_server *server) {
+	config_clear(&server->config);
+}
+
+const struct output_config *config_output(struct akasha_server *server, const char *name) {
+	const struct output_config *wildcard = NULL;
+	for (size_t i = 0; i < server->config.n_outputs; i++) {
+		if (strcmp(server->config.outputs[i].name, name) == 0) {
+			return &server->config.outputs[i];
+		}
+		if (strcmp(server->config.outputs[i].name, "*") == 0) {
+			wildcard = &server->config.outputs[i];
+		}
+	}
+	return wildcard;
+}
