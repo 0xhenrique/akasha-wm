@@ -26,6 +26,7 @@ const struct keybinding keys[] = {
 	{ MOD,                      XKB_KEY_n,       buffer_next,      { 0 } },
 	{ MOD,                      XKB_KEY_p,       buffer_prev,      { 0 } },
 	{ MOD,                      XKB_KEY_q,       buffer_kill,      { 0 } },
+	{ MOD,                      XKB_KEY_f,       buffer_fullscreen, { 0 } },
 	{ MOD,                      XKB_KEY_b,       buffer_list_log,  { 0 } },
 	{ MOD | WLR_MODIFIER_SHIFT, XKB_KEY_Q,       quit,             { 0 } },
 	{ MOD,                      XKB_KEY_3,       split_right,      { 0 } },

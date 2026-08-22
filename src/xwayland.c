@@ -121,9 +121,9 @@ static void handle_request_activate(struct wl_listener *listener, void *data) {
 
 static void handle_request_fullscreen(struct wl_listener *listener, void *data) {
 	struct akasha_view *view = wl_container_of(listener, view, request_fullscreen);
-	if (!view->is_dialog) {
-		wlr_xwayland_surface_set_fullscreen(view->xsurface,
-			view->xsurface->fullscreen);
+	/* before mapping, view_attach honors it */
+	if (view->mapped && !view->is_dialog) {
+		view_request_fullscreen(view, view->xsurface->fullscreen);
 	}
 }
 

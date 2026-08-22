@@ -92,6 +92,7 @@ struct akasha_server {
 	struct wlr_scene_tree *layer_border;
 	struct wlr_scene_rect *border[4];
 	struct wlr_scene_tree *layer_top;
+	struct wlr_scene_tree *layer_fullscreen; /* above bars, below the overlay */
 	struct wlr_scene_tree *layer_unmanaged;
 	struct wlr_scene_tree *layer_overlay;
 	struct wlr_scene_tree *layer_drag;
@@ -248,6 +249,7 @@ struct akasha_view {
 
 	bool mapped;
 	bool is_dialog;
+	bool fullscreen; /* covers its pane's whole output */
 	struct akasha_pane *pane; /* pane showing this buffer, NULL if hidden */
 	int req_w, req_h;         /* last size requested from the client */
 	char *name;
@@ -335,6 +337,7 @@ void buffer_toggle(struct akasha_server *server, const Arg *arg);
 void buffer_next(struct akasha_server *server, const Arg *arg);
 void buffer_prev(struct akasha_server *server, const Arg *arg);
 void buffer_kill(struct akasha_server *server, const Arg *arg);
+void buffer_fullscreen(struct akasha_server *server, const Arg *arg);
 void buffer_list_log(struct akasha_server *server, const Arg *arg);
 void quit(struct akasha_server *server, const Arg *arg);
 void overlay_toggle(struct akasha_server *server, const Arg *arg);
@@ -368,6 +371,7 @@ struct wlr_surface *view_surface(struct akasha_view *view);
 struct wlr_box view_geometry(struct akasha_view *view);
 void view_place(struct akasha_view *view, int x, int y, int w, int h);
 void view_set_maximized(struct akasha_view *view);
+void view_request_fullscreen(struct akasha_view *view, bool on);
 void view_close(struct akasha_view *view);
 struct akasha_view *view_root(struct akasha_view *view);
 struct akasha_view *buffer_current(struct akasha_server *server);

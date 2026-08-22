@@ -69,9 +69,10 @@ static void handle_request_fullscreen(struct wl_listener *listener, void *data) 
 	if (!t->base->initialized) {
 		return;
 	}
-	if (!view->is_dialog) {
-		wlr_xdg_toplevel_set_fullscreen(t, t->requested.fullscreen);
+	if (view->mapped && !view->is_dialog) {
+		view_request_fullscreen(view, t->requested.fullscreen);
 	} else {
+		/* before mapping, view_attach honors it */
 		wlr_xdg_surface_schedule_configure(t->base);
 	}
 }

@@ -13,6 +13,8 @@
  *   -p          open a popup anchored at the bottom-right corner, flipping when
  *               constrained; prints "popup X Y W H inside|outside" (of the window)
  *   -v          print "configure W H [fullscreen] [activated] [suspended]" on each configure
+ *   -F WHEN     ask to be fullscreen "before" mapping or "after"; "toggle" asks
+ *               after mapping and takes it back a second later
  */
 #define _GNU_SOURCE
 #include <stdbool.h>
@@ -55,6 +57,7 @@ struct window {
 
 static struct window main_window, dialog, popup;
 static bool verbose;
+static const char *fullscreen_when; /* -F before|after */
 
 static void say(const char *msg) {
 	printf("%s\n", msg);
@@ -168,6 +171,9 @@ static void window_create(struct window *win, struct window *parent, const char 
 		zxdg_toplevel_decoration_v1_add_listener(decoration, &decoration_listener, NULL);
 		zxdg_toplevel_decoration_v1_set_mode(decoration,
 			ZXDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE);
+	}
+	if (!parent && fullscreen_when && strcmp(fullscreen_when, "before") == 0) {
+		xdg_toplevel_set_fullscreen(win->toplevel, NULL);
 	}
 	wl_surface_commit(win->surface);
 }
@@ -432,7 +438,7 @@ int main(int argc, char *argv[]) {
 	const char *app_id = "test-window", *title = NULL, *new_title = NULL;
 	bool with_dialog = false, orphan = false, with_popup = false;
 	int c;
-	while ((c = getopt(argc, argv, "a:nt:u:df:srlc:Dopv")) != -1) {
+	while ((c = getopt(argc, argv, "a:nt:u:df:srlc:DopvF:")) != -1) {
 		switch (c) {
 		case 'a': app_id = optarg; break;
 		case 'n': app_id = NULL; break;
@@ -456,6 +462,7 @@ int main(int argc, char *argv[]) {
 		case 'o': orphan = true; break;
 		case 'p': with_popup = true; break;
 		case 'v': verbose = true; break;
+		case 'F': fullscreen_when = optarg; break;
 		default: return 2;
 		}
 	}
@@ -519,6 +526,17 @@ int main(int argc, char *argv[]) {
 		wl_display_roundtrip(display);
 		say("orphaned");
 		return 0;
+	}
+	if (fullscreen_when && strcmp(fullscreen_when, "before") != 0) {
+		wl_display_roundtrip(display);
+		wl_display_roundtrip(display);
+		xdg_toplevel_set_fullscreen(main_window.toplevel, NULL);
+		wl_display_roundtrip(display);
+		if (strcmp(fullscreen_when, "toggle") == 0) {
+			sleep(1);
+			xdg_toplevel_unset_fullscreen(main_window.toplevel);
+			wl_display_roundtrip(display);
+		}
 	}
 	if (new_title) {
 		wl_display_roundtrip(display);

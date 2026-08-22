@@ -64,6 +64,14 @@ void buffer_kill(struct akasha_server *server, const Arg *arg) {
 	}
 }
 
+/* covers the whole output, bars too; leaving the buffer ends it */
+void buffer_fullscreen(struct akasha_server *server, const Arg *arg) {
+	struct akasha_view *view = buffer_current(server);
+	if (view) {
+		view_request_fullscreen(view, !view->fullscreen);
+	}
+}
+
 void buffer_list_log(struct akasha_server *server, const Arg *arg) {
 	alog("buffers (most recent first):");
 	struct akasha_view *view;
@@ -87,6 +95,7 @@ static const struct action actions[] = {
 	{ "prev", buffer_prev },
 	{ "toggle", buffer_toggle },
 	{ "kill", buffer_kill },
+	{ "fullscreen", buffer_fullscreen },
 	{ "overlay", overlay_toggle },
 	{ "quit", quit },
 	{ "split-right", split_right },

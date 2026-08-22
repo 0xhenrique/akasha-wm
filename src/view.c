@@ -127,6 +127,69 @@ void view_set_maximized(struct akasha_view *view) {
 	}
 }
 
+static void view_send_fullscreen(struct akasha_view *view, bool on) {
+	switch (view->type) {
+	case VIEW_XDG:
+		wlr_xdg_toplevel_set_fullscreen(view->xdg_toplevel, on);
+		break;
+#ifdef XWAYLAND
+	case VIEW_XWAYLAND:
+		wlr_xwayland_surface_set_fullscreen(view->xsurface, on);
+		break;
+#endif
+	}
+}
+
+static bool view_wants_fullscreen(struct akasha_view *view) {
+	switch (view->type) {
+	case VIEW_XDG:
+		return view->xdg_toplevel->requested.fullscreen;
+#ifdef XWAYLAND
+	case VIEW_XWAYLAND:
+		return view->xsurface->fullscreen;
+#endif
+	}
+	return false;
+}
+
+/* A buffer stays fullscreen while it's in a pane and no other pane on its output has focus */
+static bool fullscreen_allowed(struct akasha_view *view) {
+	struct akasha_pane *focused = view->server->focused_pane;
+	return view->mapped && !view->is_dialog && view->pane &&
+		(!focused || focused == view->pane || focused->output != view->pane->output);
+}
+
+static void view_set_fullscreen(struct akasha_view *view, bool on) {
+	view_send_fullscreen(view, on);
+	if (view->fullscreen != on) {
+		view->fullscreen = on;
+		/* dialogs are children of the buffer's tree, so they come along */
+		wlr_scene_node_reparent(&view->scene_tree->node,
+			on ? view->server->layer_fullscreen : view->server->layer_buffers);
+	}
+}
+
+/* From the client or the fullscreen action; refused (and the client told) if not allowed */
+void view_request_fullscreen(struct akasha_view *view, bool on) {
+	struct akasha_server *server = view->server;
+	if (on && !fullscreen_allowed(view)) {
+		view_send_fullscreen(view, false);
+		return;
+	}
+	if (on) {
+		/* one per output */
+		struct akasha_view *other;
+		wl_list_for_each(other, &server->buffers, link) {
+			if (other != view && other->fullscreen && other->pane &&
+					other->pane->output == view->pane->output) {
+				view_set_fullscreen(other, false);
+			}
+		}
+	}
+	view_set_fullscreen(view, on);
+	arrange(server);
+}
+
 void view_close(struct akasha_view *view) {
 	switch (view->type) {
 	case VIEW_XDG:
@@ -310,19 +373,24 @@ static void buffer_origin(struct akasha_view *view, struct wlr_box box, int *x, 
 	}
 }
 
+/* Where a visible buffer goes: its pane, or its whole output when fullscreen */
+static struct wlr_box buffer_box(struct akasha_view *view) {
+	return view->fullscreen ? output_box(view->pane->output) : view->pane->box;
+}
+
 void buffer_reposition(struct akasha_view *view) {
 	if (!view->pane) {
 		return;
 	}
 	struct wlr_box geo = view_geometry(view);
 	int x, y;
-	buffer_origin(view, view->pane->box, &x, &y);
+	buffer_origin(view, buffer_box(view), &x, &y);
 	wlr_scene_node_set_position(&view->scene_tree->node, x - geo.x, y - geo.y);
 }
 
 void dialog_center(struct akasha_view *view) {
 	struct akasha_view *root = view_root(view);
-	struct wlr_box box = root->pane ? root->pane->box : primary_box(view->server);
+	struct wlr_box box = root->pane ? buffer_box(root) : primary_box(view->server);
 	struct wlr_box geo = view_geometry(view);
 	view_place(view,
 		box.x + (box.width - geo.width) / 2,
@@ -368,11 +436,16 @@ void arrange(struct akasha_server *server) {
 	}
 	struct akasha_view *view;
 	wl_list_for_each(view, &server->buffers, link) {
+		/* switched away, or another pane on its output got focus */
+		if (view->fullscreen && !fullscreen_allowed(view)) {
+			view_set_fullscreen(view, false);
+		}
 		wlr_scene_node_set_enabled(&view->scene_tree->node, view->pane != NULL);
 		if (view->pane) {
+			struct wlr_box box = buffer_box(view);
 			int x, y;
-			buffer_origin(view, view->pane->box, &x, &y);
-			view_place(view, x, y, view->pane->box.width, view->pane->box.height);
+			buffer_origin(view, box, &x, &y);
+			view_place(view, x, y, box.width, box.height);
 		}
 	}
 	wl_list_for_each(view, &server->dialogs, link) {
@@ -502,6 +575,10 @@ static void view_attach(struct akasha_view *view) {
 		const char *f[] = { "opened", view->name };
 		ipc_event(server, f, 2);
 		buffer_show(view);
+		/* asked for fullscreen before mapping (mpv --fs, games) */
+		if (view_wants_fullscreen(view)) {
+			view_request_fullscreen(view, true);
+		}
 	}
 }
 
@@ -524,6 +601,7 @@ void view_handle_unmap(struct akasha_view *view) {
 	bool was_buffer = !view->is_dialog;
 	struct akasha_pane *pane = view->pane;
 	view->mapped = false;
+	view->fullscreen = false; /* view_attach puts the tree back with the others */
 	if (server->focused == view) {
 		server->focused = NULL;
 	}
