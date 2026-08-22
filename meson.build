@@ -61,6 +61,11 @@ layer_shell_server_h = custom_target('layer-shell-server-header',
 	output: 'wlr-layer-shell-unstable-v1-protocol.h',
 	command: [wayland_scanner, 'server-header', '@INPUT@', '@OUTPUT@'],
 )
+output_power_server_h = custom_target('output-power-server-header',
+	input: 'protocol/wlr-output-power-management-unstable-v1.xml',
+	output: 'wlr-output-power-management-unstable-v1-protocol.h',
+	command: [wayland_scanner, 'server-header', '@INPUT@', '@OUTPUT@'],
+)
 
 client_protocol_src = []
 ext_data_control_xml = wl_protocol_dir / 'staging/ext-data-control/ext-data-control-v1.xml'
@@ -100,7 +105,7 @@ akasha_exe = executable(
 		'src/supervise.c',
 		'src/view.c',
 		'src/xdg.c',
-	] + xwayland_src + [layer_shell_server_h],
+	] + xwayland_src + [layer_shell_server_h, output_power_server_h],
 	dependencies: deps,
 	install: true,
 )

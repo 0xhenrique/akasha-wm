@@ -1,7 +1,9 @@
 #include <stdlib.h>
+#include <string.h>
 #include <time.h>
 #include <wlr/types/wlr_gamma_control_v1.h>
 #include <wlr/types/wlr_output_management_v1.h>
+#include <wlr/types/wlr_output_power_management_v1.h>
 #include <wlr/types/wlr_xdg_output_v1.h>
 #include "akasha.h"
 
@@ -60,6 +62,8 @@ void output_manager_update(struct akasha_server *server) {
 	wl_list_for_each(output, &server->outputs, link) {
 		struct wlr_output_configuration_head_v1 *head =
 			wlr_output_configuration_head_v1_create(config, output->wlr_output);
+		/* a screen that is only powered off is still part of the setup */
+		head->state.enabled = head->state.enabled || output->powered_off;
 		struct wlr_box box;
 		wlr_output_layout_get_box(server->output_layout, output->wlr_output, &box);
 		if (!wlr_box_empty(&box)) {
@@ -143,6 +147,13 @@ void output_configure(struct akasha_output *output) {
 	struct wlr_output *wo = output->wlr_output;
 	const struct output_config *oc = config_output(server, wo->name);
 
+	/* a reload doesn't wake a powered-off screen */
+	if (output->powered_off && !(oc && oc->disable)) {
+		output_place(output, true, oc && oc->has_position, oc ? oc->x : 0, oc ? oc->y : 0);
+		return;
+	}
+	output->powered_off = false;
+
 	struct wlr_output_state state;
 	wlr_output_state_init(&state);
 	state_from_config(wo, oc, &state, true);
@@ -225,6 +236,8 @@ static void output_manager_apply(struct akasha_server *server,
 			wlr_output_state_finish(&state);
 			struct akasha_output *output = output_from_wlr(server, head->state.output);
 			if (output) {
+				/* an explicit configuration replaces the power state */
+				output->powered_off = false;
 				output_place(output, head->state.enabled, true, head->state.x, head->state.y);
 			}
 		}
@@ -251,6 +264,63 @@ static void handle_output_manager_test(struct wl_listener *listener, void *data)
 	output_manager_apply(server, data, true);
 }
 
+/* Screen off/on without leaving the layout, so panes and buffers stay put */
+static void output_set_power(struct akasha_output *output, bool on) {
+	struct wlr_output *wo = output->wlr_output;
+	if (on ? !output->powered_off : (output->powered_off || !wo->enabled)) {
+		return;
+	}
+	struct wlr_output_state state;
+	wlr_output_state_init(&state);
+	wlr_output_state_set_enabled(&state, on);
+	if (on && wo->current_mode) {
+		wlr_output_state_set_mode(&state, wo->current_mode);
+	}
+	bool ok = wlr_output_commit_state(wo, &state);
+	wlr_output_state_finish(&state);
+	if (!ok) {
+		alog("output %s: could not turn %s", wo->name, on ? "on" : "off");
+		return;
+	}
+	output->powered_off = !on;
+	output_manager_update(output->server);
+}
+
+static void handle_output_power_set_mode(struct wl_listener *listener, void *data) {
+	struct akasha_server *server = wl_container_of(listener, server, output_power_set_mode);
+	struct wlr_output_power_v1_set_mode_event *event = data;
+	struct akasha_output *output = output_from_wlr(server, event->output);
+	if (output) {
+		output_set_power(output, event->mode == ZWLR_OUTPUT_POWER_V1_MODE_ON);
+	}
+}
+
+/* power on|off|toggle (default): every output; toggle turns all off if any is on */
+void output_power(struct akasha_server *server, const Arg *arg) {
+	const char *how = arg && arg->s ? arg->s : "toggle";
+	bool on;
+	if (strcmp(how, "on") == 0) {
+		on = true;
+	} else if (strcmp(how, "off") == 0) {
+		on = false;
+	} else if (strcmp(how, "toggle") == 0) {
+		on = true;
+		struct akasha_output *output;
+		wl_list_for_each(output, &server->outputs, link) {
+			if (output->wlr_output->enabled) {
+				on = false;
+			}
+		}
+	} else {
+		alog("power: expected on, off or toggle, got '%s'", how);
+		return;
+	}
+	struct akasha_output *output;
+	wl_list_for_each(output, &server->outputs, link) {
+		output_set_power(output, on);
+	}
+}
+
 void output_init(struct akasha_server *server) {
 	server->output_layout = wlr_output_layout_create(server->wl_display);
 	wlr_xdg_output_manager_v1_create(server->wl_display, server->output_layout);
@@ -266,6 +336,11 @@ void output_init(struct akasha_server *server) {
 	wl_signal_add(&server->output_manager->events.apply, &server->output_manager_apply);
 	server->output_manager_test.notify = handle_output_manager_test;
 	wl_signal_add(&server->output_manager->events.test, &server->output_manager_test);
+
+	struct wlr_output_power_manager_v1 *power =
+		wlr_output_power_manager_v1_create(server->wl_display);
+	server->output_power_set_mode.notify = handle_output_power_set_mode;
+	wl_signal_add(&power->events.set_mode, &server->output_power_set_mode);
 }
 
 void output_finish(struct akasha_server *server) {
@@ -273,4 +348,5 @@ void output_finish(struct akasha_server *server) {
 	wl_list_remove(&server->layout_change.link);
 	wl_list_remove(&server->output_manager_apply.link);
 	wl_list_remove(&server->output_manager_test.link);
+	wl_list_remove(&server->output_power_set_mode.link);
 }

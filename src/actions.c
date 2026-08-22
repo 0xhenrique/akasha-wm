@@ -102,6 +102,7 @@ static const struct action actions[] = {
 	{ "focus-up", focus_up },
 	{ "focus-right", focus_right },
 	{ "reload", reload },
+	{ "power", output_power },
 };
 
 const struct action *action_find(const char *name) {

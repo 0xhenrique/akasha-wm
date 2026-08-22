@@ -180,6 +180,7 @@ struct akasha_server {
 	struct wlr_output_manager_v1 *output_manager;
 	struct wl_listener output_manager_apply;
 	struct wl_listener output_manager_test;
+	struct wl_listener output_power_set_mode;
 
 	pid_t overlay_pid;
 	char overlay_path[4096];
@@ -202,6 +203,7 @@ struct akasha_output {
 	struct wl_listener request_state;
 	struct wl_listener destroy;
 	bool gamma_dirty;
+	bool powered_off; /* screen off, but still in the layout with its panes */
 	struct akasha_pane *root;
 };
 
@@ -430,6 +432,7 @@ void output_init(struct akasha_server *server);
 void output_finish(struct akasha_server *server);
 void output_configure(struct akasha_output *output);
 void output_manager_update(struct akasha_server *server);
+void output_power(struct akasha_server *server, const Arg *arg);
 
 /* config-file.c */
 void config_load(struct akasha_server *server);

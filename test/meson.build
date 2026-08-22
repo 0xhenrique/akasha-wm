@@ -2,6 +2,7 @@ test_protocol_xml = {
 	'virtual-keyboard-unstable-v1': meson.project_source_root() / 'protocol/virtual-keyboard-unstable-v1.xml',
 	'wlr-virtual-pointer-unstable-v1': meson.project_source_root() / 'protocol/wlr-virtual-pointer-unstable-v1.xml',
 	'wlr-output-management-unstable-v1': meson.project_source_root() / 'protocol/wlr-output-management-unstable-v1.xml',
+	'wlr-output-power-management-unstable-v1': meson.project_source_root() / 'protocol/wlr-output-power-management-unstable-v1.xml',
 	'ext-session-lock-v1': wl_protocol_dir / 'staging/ext-session-lock/ext-session-lock-v1.xml',
 	'pointer-constraints-unstable-v1': wl_protocol_dir / 'unstable/pointer-constraints/pointer-constraints-unstable-v1.xml',
 	'relative-pointer-unstable-v1': wl_protocol_dir / 'unstable/relative-pointer/relative-pointer-unstable-v1.xml',
@@ -29,6 +30,7 @@ test_clients = {
 	'akasha-test-clip': [['clients/clip.c'], []],
 	'akasha-test-outputs': [['clients/outputs.c'], []],
 	'akasha-test-ipc': [['clients/ipc.c'], []],
+	'akasha-test-power': [['clients/power.c'], []],
 }
 if have_xwayland
 	test_clients += { 'akasha-test-x11window': [['clients/x11window.c'], [dependency('xcb')]] }
@@ -49,9 +51,9 @@ test_env = {
 	'HAVE_XWAYLAND': have_xwayland.to_string(),
 }
 runner = find_program('run.sh')
-foreach t : ['ipc', 'buffers', 'xwayland', 'panes', 'overlay', 'dnd', 'shelf', 'lock', 'outputs', 'supervise', 'xwayland-eager', 'constraints', 'names', 'decorations', 'lockdrag', 'popups', 'input']
+foreach t : ['ipc', 'buffers', 'xwayland', 'panes', 'overlay', 'dnd', 'shelf', 'lock', 'outputs', 'supervise', 'xwayland-eager', 'constraints', 'names', 'decorations', 'lockdrag', 'popups', 'input', 'power']
 	test(t, runner,
-		args: t == 'outputs' ? [t, '3'] : [t],
+		args: [t] + ({'outputs': ['3'], 'power': ['2']}.get(t, [])),
 		env: test_env,
 		depends: test_deps,
 		timeout: 150,
