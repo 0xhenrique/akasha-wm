@@ -1,4 +1,6 @@
+#include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <time.h>
 #include <wlr/types/wlr_data_device.h>
 #include <wlr/types/wlr_input_device.h>
@@ -6,6 +8,10 @@
 #include <wlr/types/wlr_primary_selection.h>
 #include <wlr/types/wlr_virtual_keyboard_v1.h>
 #include <wlr/types/wlr_virtual_pointer_v1.h>
+#ifdef LIBINPUT
+#include <libinput.h>
+#include <wlr/backend/libinput.h>
+#endif
 #include "akasha.h"
 
 #define IGNORED_MODS (WLR_MODIFIER_CAPS | WLR_MODIFIER_MOD2)
@@ -17,6 +23,13 @@ struct akasha_keyboard {
 	bool is_virtual;
 	struct wl_listener modifiers;
 	struct wl_listener key;
+	struct wl_listener destroy;
+};
+
+struct akasha_pointer {
+	struct wl_list link;
+	struct akasha_server *server;
+	struct wlr_input_device *device;
 	struct wl_listener destroy;
 };
 
@@ -155,12 +168,174 @@ static void keyboard_configure(struct akasha_keyboard *keyboard) {
 	wlr_keyboard_set_repeat_info(keyboard->wlr_keyboard, c->repeat_rate, c->repeat_delay);
 }
 
+#ifdef LIBINPUT
+/* Device names have spaces; config selectors use '_' instead */
+static bool name_matches(const char *selector, const char *name) {
+	for (; *selector && *name; selector++, name++) {
+		if (*selector != *name && !(*selector == '_' && *name == ' ')) {
+			return false;
+		}
+	}
+	return !*selector && !*name;
+}
+
+/* 0 for "*", 1 for "type:...", 2 for a device name, -1 if it doesn't match */
+static int selector_rank(const char *selector, const char *name, bool touchpad) {
+	if (strcmp(selector, "*") == 0) {
+		return 0;
+	}
+	if (strncmp(selector, "type:", 5) == 0) {
+		const char *type = selector + 5;
+		return strcmp(type, touchpad ? "touchpad" : "pointer") == 0 ? 1 : -1;
+	}
+	return name_matches(selector, name) ? 2 : -1;
+}
+
+/* Merges every matching `input` line, more specific ones last */
+static struct input_config input_config_for(struct akasha_server *server,
+		const char *name, bool touchpad) {
+	struct input_config m = { .tap = -1, .natural_scroll = -1, .dwt = -1,
+		.left_handed = -1, .middle_emulation = -1 };
+	for (int rank = 0; rank <= 2; rank++) {
+		for (size_t i = 0; i < server->config.n_inputs; i++) {
+			const struct input_config *c = &server->config.inputs[i];
+			if (selector_rank(c->selector, name, touchpad) != rank) {
+				continue;
+			}
+			if (c->tap >= 0) m.tap = c->tap;
+			if (c->natural_scroll >= 0) m.natural_scroll = c->natural_scroll;
+			if (c->dwt >= 0) m.dwt = c->dwt;
+			if (c->left_handed >= 0) m.left_handed = c->left_handed;
+			if (c->middle_emulation >= 0) m.middle_emulation = c->middle_emulation;
+			if (c->accel_profile) m.accel_profile = c->accel_profile;
+			if (c->scroll_method) m.scroll_method = c->scroll_method;
+			if (c->click_method) m.click_method = c->click_method;
+			if (c->has_accel_speed) {
+				m.has_accel_speed = true;
+				m.accel_speed = c->accel_speed;
+			}
+		}
+	}
+	return m;
+}
+
+/* Unset values go back to libinput's default, so removing a line and reloading undoes it */
+static void pointer_configure(struct akasha_pointer *pointer) {
+	if (!wlr_input_device_is_libinput(pointer->device)) {
+		return;
+	}
+	struct libinput_device *d = wlr_libinput_get_device_handle(pointer->device);
+	bool touchpad = libinput_device_config_tap_get_finger_count(d) > 0;
+	struct input_config c = input_config_for(pointer->server, pointer->device->name, touchpad);
+
+	if (touchpad) {
+		libinput_device_config_tap_set_enabled(d, c.tap >= 0 ? (c.tap ?
+			LIBINPUT_CONFIG_TAP_ENABLED : LIBINPUT_CONFIG_TAP_DISABLED) :
+			libinput_device_config_tap_get_default_enabled(d));
+	}
+	if (libinput_device_config_scroll_has_natural_scroll(d)) {
+		libinput_device_config_scroll_set_natural_scroll_enabled(d, c.natural_scroll >= 0 ?
+			c.natural_scroll :
+			libinput_device_config_scroll_get_default_natural_scroll_enabled(d));
+	}
+	if (libinput_device_config_dwt_is_available(d)) {
+		libinput_device_config_dwt_set_enabled(d, c.dwt >= 0 ? (c.dwt ?
+			LIBINPUT_CONFIG_DWT_ENABLED : LIBINPUT_CONFIG_DWT_DISABLED) :
+			libinput_device_config_dwt_get_default_enabled(d));
+	}
+	if (libinput_device_config_left_handed_is_available(d)) {
+		libinput_device_config_left_handed_set(d, c.left_handed >= 0 ? c.left_handed :
+			libinput_device_config_left_handed_get_default(d));
+	}
+	if (libinput_device_config_middle_emulation_is_available(d)) {
+		libinput_device_config_middle_emulation_set_enabled(d, c.middle_emulation >= 0 ?
+			(c.middle_emulation ? LIBINPUT_CONFIG_MIDDLE_EMULATION_ENABLED :
+			 LIBINPUT_CONFIG_MIDDLE_EMULATION_DISABLED) :
+			libinput_device_config_middle_emulation_get_default_enabled(d));
+	}
+	if (libinput_device_config_accel_is_available(d)) {
+		libinput_device_config_accel_set_speed(d, c.has_accel_speed ? c.accel_speed :
+			libinput_device_config_accel_get_default_speed(d));
+		enum libinput_config_accel_profile profile =
+			c.accel_profile == ACCEL_FLAT ? LIBINPUT_CONFIG_ACCEL_PROFILE_FLAT :
+			c.accel_profile == ACCEL_ADAPTIVE ? LIBINPUT_CONFIG_ACCEL_PROFILE_ADAPTIVE :
+			libinput_device_config_accel_get_default_profile(d);
+		if (libinput_device_config_accel_get_profiles(d) & profile) {
+			libinput_device_config_accel_set_profile(d, profile);
+		}
+	}
+	static const enum libinput_config_scroll_method scroll[] = {
+		[SCROLL_NONE] = LIBINPUT_CONFIG_SCROLL_NO_SCROLL,
+		[SCROLL_TWO_FINGER] = LIBINPUT_CONFIG_SCROLL_2FG,
+		[SCROLL_EDGE] = LIBINPUT_CONFIG_SCROLL_EDGE,
+		[SCROLL_ON_BUTTON_DOWN] = LIBINPUT_CONFIG_SCROLL_ON_BUTTON_DOWN,
+	};
+	enum libinput_config_scroll_method sm = c.scroll_method ? scroll[c.scroll_method] :
+		libinput_device_config_scroll_get_default_method(d);
+	if (sm == LIBINPUT_CONFIG_SCROLL_NO_SCROLL ||
+			(libinput_device_config_scroll_get_methods(d) & sm)) {
+		libinput_device_config_scroll_set_method(d, sm);
+	}
+	static const enum libinput_config_click_method click[] = {
+		[CLICK_NONE] = LIBINPUT_CONFIG_CLICK_METHOD_NONE,
+		[CLICK_BUTTON_AREAS] = LIBINPUT_CONFIG_CLICK_METHOD_BUTTON_AREAS,
+		[CLICK_CLICKFINGER] = LIBINPUT_CONFIG_CLICK_METHOD_CLICKFINGER,
+	};
+	enum libinput_config_click_method cm = c.click_method ? click[c.click_method] :
+		libinput_device_config_click_get_default_method(d);
+	if (cm == LIBINPUT_CONFIG_CLICK_METHOD_NONE ||
+			(libinput_device_config_click_get_methods(d) & cm)) {
+		libinput_device_config_click_set_method(d, cm);
+	}
+}
+#else
+static void pointer_configure(struct akasha_pointer *pointer) {
+}
+#endif
+
+static void pointer_handle_destroy(struct wl_listener *listener, void *data) {
+	struct akasha_pointer *pointer = wl_container_of(listener, pointer, destroy);
+	wl_list_remove(&pointer->destroy.link);
+	wl_list_remove(&pointer->link);
+	free(pointer);
+}
+
+static void new_pointer(struct akasha_server *server, struct wlr_input_device *device) {
+	wlr_cursor_attach_input_device(server->cursor, device);
+	struct akasha_pointer *pointer = calloc(1, sizeof(*pointer));
+	pointer->server = server;
+	pointer->device = device;
+	pointer->destroy.notify = pointer_handle_destroy;
+	wl_signal_add(&device->events.destroy, &pointer->destroy);
+	wl_list_insert(&server->pointers, &pointer->link);
+#ifdef LIBINPUT
+	if (wlr_input_device_is_libinput(device)) {
+		/* the name to use in `input NAME ...` lines */
+		struct libinput_device *d = wlr_libinput_get_device_handle(device);
+		char name[256];
+		snprintf(name, sizeof(name), "%s", device->name ? device->name : "");
+		for (char *p = name; *p; p++) {
+			if (*p == ' ') {
+				*p = '_';
+			}
+		}
+		alog("new %s: %s", libinput_device_config_tap_get_finger_count(d) > 0 ?
+			"touchpad" : "pointer", name);
+	}
+#endif
+	pointer_configure(pointer);
+}
+
 void input_apply_config(struct akasha_server *server) {
 	struct akasha_keyboard *keyboard;
 	wl_list_for_each(keyboard, &server->keyboards, link) {
 		if (!keyboard->is_virtual) {
 			keyboard_configure(keyboard);
 		}
+	}
+	struct akasha_pointer *pointer;
+	wl_list_for_each(pointer, &server->pointers, link) {
+		pointer_configure(pointer);
 	}
 }
 
@@ -196,7 +371,7 @@ static void handle_new_input(struct wl_listener *listener, void *data) {
 		new_keyboard(server, device, true);
 		break;
 	case WLR_INPUT_DEVICE_POINTER:
-		wlr_cursor_attach_input_device(server->cursor, device);
+		new_pointer(server, device);
 		break;
 	default:
 		break;
@@ -458,6 +633,7 @@ void input_init(struct akasha_server *server) {
 	wl_signal_add(&server->cursor->events.frame, &server->cursor_frame);
 
 	wl_list_init(&server->keyboards);
+	wl_list_init(&server->pointers);
 	server->new_input.notify = handle_new_input;
 	wl_signal_add(&server->backend->events.new_input, &server->new_input);
 

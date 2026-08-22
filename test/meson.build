@@ -49,7 +49,7 @@ test_env = {
 	'HAVE_XWAYLAND': have_xwayland.to_string(),
 }
 runner = find_program('run.sh')
-foreach t : ['ipc', 'buffers', 'xwayland', 'panes', 'overlay', 'dnd', 'shelf', 'lock', 'outputs', 'supervise', 'xwayland-eager', 'constraints', 'names', 'decorations', 'lockdrag', 'popups']
+foreach t : ['ipc', 'buffers', 'xwayland', 'panes', 'overlay', 'dnd', 'shelf', 'lock', 'outputs', 'supervise', 'xwayland-eager', 'constraints', 'names', 'decorations', 'lockdrag', 'popups', 'input']
 	test(t, runner,
 		args: t == 'outputs' ? [t, '3'] : [t],
 		env: test_env,

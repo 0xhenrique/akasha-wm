@@ -41,6 +41,19 @@ struct output_config {
 	int transform; /* enum wl_output_transform, -1 if unset */
 };
 
+enum { ACCEL_FLAT = 1, ACCEL_ADAPTIVE };
+enum { SCROLL_NONE = 1, SCROLL_TWO_FINGER, SCROLL_EDGE, SCROLL_ON_BUTTON_DOWN };
+enum { CLICK_NONE = 1, CLICK_BUTTON_AREAS, CLICK_CLICKFINGER };
+
+/* libinput settings for pointers; -1 / 0 means unset (libinput's default) */
+struct input_config {
+	char *selector; /* "*", "type:touchpad", "type:pointer" or a device name, '_' for spaces */
+	int tap, natural_scroll, dwt, left_handed, middle_emulation;
+	int accel_profile, scroll_method, click_method;
+	bool has_accel_speed;
+	double accel_speed;
+};
+
 struct binding;
 
 /* config.h defaults, overridden by ~/.config/akasha/config */
@@ -56,6 +69,8 @@ struct akasha_config {
 	enum { XWAYLAND_LAZY, XWAYLAND_EAGER, XWAYLAND_OFF } xwayland;
 	struct output_config *outputs;
 	size_t n_outputs;
+	struct input_config *inputs;
+	size_t n_inputs;
 	char **autostart;
 	size_t n_autostart;
 };
@@ -147,6 +162,7 @@ struct akasha_server {
 	struct wl_listener request_start_drag;
 	struct wl_listener start_drag;
 	struct wl_list keyboards;
+	struct wl_list pointers;
 
 	struct wlr_output_layout *output_layout;
 	struct wl_listener layout_change;

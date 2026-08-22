@@ -21,6 +21,10 @@ static void config_clear(struct akasha_config *c) {
 		free(c->outputs[i].name);
 	}
 	free(c->outputs);
+	for (size_t i = 0; i < c->n_inputs; i++) {
+		free(c->inputs[i].selector);
+	}
+	free(c->inputs);
 	for (size_t i = 0; i < c->n_autostart; i++) {
 		free(c->autostart[i]);
 	}
@@ -212,6 +216,95 @@ static bool parse_output(struct akasha_config *c, char *rest) {
 	return true;
 }
 
+static bool parse_bool(const char *s, int *out) {
+	if (strcmp(s, "on") == 0 || strcmp(s, "enabled") == 0 || strcmp(s, "yes") == 0) {
+		*out = 1;
+	} else if (strcmp(s, "off") == 0 || strcmp(s, "disabled") == 0 || strcmp(s, "no") == 0) {
+		*out = 0;
+	} else {
+		return false;
+	}
+	return true;
+}
+
+/* index + 1 of s in names, 0 if missing */
+static int parse_choice(const char *s, const char *const *names, size_t n) {
+	for (size_t i = 0; i < n; i++) {
+		if (strcmp(s, names[i]) == 0) {
+			return i + 1;
+		}
+	}
+	return 0;
+}
+
+static struct input_config *input_config_get(struct akasha_config *c, const char *selector) {
+	for (size_t i = 0; i < c->n_inputs; i++) {
+		if (strcmp(c->inputs[i].selector, selector) == 0) {
+			return &c->inputs[i];
+		}
+	}
+	c->inputs = realloc(c->inputs, (c->n_inputs + 1) * sizeof(struct input_config));
+	struct input_config *ic = &c->inputs[c->n_inputs++];
+	*ic = (struct input_config){
+		.selector = strdup(selector),
+		.tap = -1, .natural_scroll = -1, .dwt = -1, .left_handed = -1, .middle_emulation = -1,
+	};
+	return ic;
+}
+
+/* input SELECTOR KEY VALUE [KEY VALUE]... */
+static bool parse_input(struct akasha_config *c, char *rest) {
+	static const char *const accel[] = { "flat", "adaptive" };
+	static const char *const scroll[] = { "none", "two-finger", "edge", "on-button-down" };
+	static const char *const click[] = { "none", "button-areas", "clickfinger" };
+	char *save, *selector = strtok_r(rest, " \t", &save);
+	if (!selector) {
+		return false;
+	}
+	/* parse into a copy so a bad line changes nothing */
+	struct input_config *ic = input_config_get(c, selector);
+	struct input_config next = *ic;
+	char *key;
+	bool any = false;
+	while ((key = strtok_r(NULL, " \t", &save))) {
+		char *val = strtok_r(NULL, " \t", &save);
+		if (!val) {
+			return false;
+		}
+		bool ok;
+		if (strcmp(key, "tap") == 0) {
+			ok = parse_bool(val, &next.tap);
+		} else if (strcmp(key, "natural-scroll") == 0) {
+			ok = parse_bool(val, &next.natural_scroll);
+		} else if (strcmp(key, "dwt") == 0) {
+			ok = parse_bool(val, &next.dwt);
+		} else if (strcmp(key, "left-handed") == 0) {
+			ok = parse_bool(val, &next.left_handed);
+		} else if (strcmp(key, "middle-emulation") == 0) {
+			ok = parse_bool(val, &next.middle_emulation);
+		} else if (strcmp(key, "accel-profile") == 0) {
+			ok = (next.accel_profile = parse_choice(val, accel, LENGTH(accel))) != 0;
+		} else if (strcmp(key, "scroll-method") == 0) {
+			ok = (next.scroll_method = parse_choice(val, scroll, LENGTH(scroll))) != 0;
+		} else if (strcmp(key, "click-method") == 0) {
+			ok = (next.click_method = parse_choice(val, click, LENGTH(click))) != 0;
+		} else if (strcmp(key, "accel-speed") == 0) {
+			char *end;
+			next.accel_speed = strtod(val, &end);
+			next.has_accel_speed = true;
+			ok = *end == '\0' && next.accel_speed >= -1.0 && next.accel_speed <= 1.0;
+		} else {
+			ok = false;
+		}
+		if (!ok) {
+			return false;
+		}
+		any = true;
+	}
+	*ic = next;
+	return any;
+}
+
 static bool parse_keyboard(struct akasha_config *c, char *rest) {
 	char *save, *tok = strtok_r(rest, " \t", &save);
 	for (; tok; tok = strtok_r(NULL, " \t", &save)) {
@@ -316,6 +409,9 @@ static bool parse_line(struct akasha_server *server, struct akasha_config *c, ch
 	}
 	if (strcmp(cmd, "output") == 0) {
 		return parse_output(c, rest);
+	}
+	if (strcmp(cmd, "input") == 0) {
+		return parse_input(c, rest);
 	}
 	return false;
 }

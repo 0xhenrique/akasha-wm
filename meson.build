@@ -42,6 +42,14 @@ if have_xwayland
 endif
 summary('xwayland', have_xwayland, bool_yn: true)
 
+# touchpad/mouse settings, when wlroots has its libinput backend
+have_libinput = wlroots.get_variable('have_libinput_backend', default_value: 'false') == 'true'
+if have_libinput
+	add_project_arguments('-DLIBINPUT', language: 'c')
+	deps += dependency('libinput')
+endif
+summary('libinput', have_libinput, bool_yn: true)
+
 wayland_scanner = find_program('wayland-scanner', native: true)
 wl_protocol_dir = dependency('wayland-protocols').get_variable('pkgdatadir')
 
