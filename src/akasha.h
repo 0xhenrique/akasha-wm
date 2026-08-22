@@ -204,6 +204,7 @@ struct akasha_output {
 	struct wl_listener destroy;
 	bool gamma_dirty;
 	bool powered_off; /* screen off, but still in the layout with its panes */
+	struct wlr_box usable; /* the output minus layer-shell exclusive zones (bars) */
 	struct akasha_pane *root;
 };
 
@@ -372,6 +373,7 @@ struct akasha_view *view_root(struct akasha_view *view);
 struct akasha_view *buffer_current(struct akasha_server *server);
 struct wlr_box primary_box(struct akasha_server *server);
 struct wlr_box output_box(struct akasha_output *output);
+struct wlr_box output_usable(struct akasha_output *output);
 struct wlr_box new_buffer_box(struct akasha_server *server);
 void buffer_show(struct akasha_view *buffer);
 void dialog_center(struct akasha_view *view);

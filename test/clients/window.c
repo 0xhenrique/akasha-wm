@@ -12,6 +12,7 @@
  *   -o          with -D: destroy the toplevel before its decoration (a protocol error)
  *   -p          open a popup anchored at the bottom-right corner, flipping when
  *               constrained; prints "popup X Y W H inside|outside" (of the window)
+ *   -v          print "configure W H [fullscreen] [activated] [suspended]" on each configure
  */
 #define _GNU_SOURCE
 #include <stdbool.h>
@@ -53,6 +54,12 @@ struct window {
 };
 
 static struct window main_window, dialog, popup;
+static bool verbose;
+
+static void say(const char *msg) {
+	printf("%s\n", msg);
+	fflush(stdout);
+}
 
 static void draw(struct window *win) {
 	int w = win->w > 0 ? win->w : (fixed_w ? fixed_w : 320);
@@ -80,6 +87,20 @@ static void draw(struct window *win) {
 static void toplevel_configure(void *data, struct xdg_toplevel *t, int32_t w, int32_t h,
 		struct wl_array *states) {
 	struct window *win = data;
+	if (verbose && win == &main_window) {
+		char line[128];
+		int n = snprintf(line, sizeof(line), "configure %d %d", w, h);
+		uint32_t *s;
+		wl_array_for_each(s, states) {
+			const char *name = *s == XDG_TOPLEVEL_STATE_FULLSCREEN ? "fullscreen" :
+				*s == XDG_TOPLEVEL_STATE_ACTIVATED ? "activated" :
+				*s == XDG_TOPLEVEL_STATE_SUSPENDED ? "suspended" : NULL;
+			if (name && n < (int)sizeof(line)) {
+				n += snprintf(line + n, sizeof(line) - n, " %s", name);
+			}
+		}
+		say(line);
+	}
 	win->w = fixed_w ? fixed_w : w;
 	win->h = fixed_h ? fixed_h : h;
 }
@@ -188,11 +209,6 @@ static void popup_create(void) {
 	xdg_popup_add_listener(p, &popup_listener, NULL);
 	xdg_positioner_destroy(pos);
 	wl_surface_commit(popup.surface);
-}
-
-static void say(const char *msg) {
-	printf("%s\n", msg);
-	fflush(stdout);
 }
 
 /* drag source */
@@ -391,7 +407,7 @@ static void global(void *d, struct wl_registry *r, uint32_t name, const char *if
 	} else if (strcmp(iface, wl_shm_interface.name) == 0) {
 		shm = wl_registry_bind(r, name, &wl_shm_interface, 1);
 	} else if (strcmp(iface, xdg_wm_base_interface.name) == 0) {
-		wm_base = wl_registry_bind(r, name, &xdg_wm_base_interface, 1);
+		wm_base = wl_registry_bind(r, name, &xdg_wm_base_interface, version < 6 ? version : 6);
 		xdg_wm_base_add_listener(wm_base, &wm_base_listener, NULL);
 	} else if (strcmp(iface, wl_seat_interface.name) == 0 && !seat) {
 		seat = wl_registry_bind(r, name, &wl_seat_interface, version < 5 ? version : 5);
@@ -416,7 +432,7 @@ int main(int argc, char *argv[]) {
 	const char *app_id = "test-window", *title = NULL, *new_title = NULL;
 	bool with_dialog = false, orphan = false, with_popup = false;
 	int c;
-	while ((c = getopt(argc, argv, "a:nt:u:df:srlc:Dop")) != -1) {
+	while ((c = getopt(argc, argv, "a:nt:u:df:srlc:Dopv")) != -1) {
 		switch (c) {
 		case 'a': app_id = optarg; break;
 		case 'n': app_id = NULL; break;
@@ -439,6 +455,7 @@ int main(int argc, char *argv[]) {
 		case 'D': decorate = true; break;
 		case 'o': orphan = true; break;
 		case 'p': with_popup = true; break;
+		case 'v': verbose = true; break;
 		default: return 2;
 		}
 	}

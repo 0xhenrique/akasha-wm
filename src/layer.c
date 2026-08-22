@@ -1,5 +1,6 @@
 #include <stdlib.h>
 #include <wlr/types/wlr_layer_shell_v1.h>
+#include <wlr/util/box.h>
 #include "akasha.h"
 
 struct akasha_layer {
@@ -31,16 +32,43 @@ static struct wlr_scene_tree *layer_tree(struct akasha_server *server,
 	}
 }
 
+/*
+ * Places layer surfaces and works out each output's usable area. Like sway:
+ * surfaces with an exclusive zone go first, top layer down, each shrinking the
+ * area; then the rest are placed inside what's left. Re-arranges panes when an
+ * output's usable area changes.
+ */
 void layers_arrange(struct akasha_server *server) {
-	struct akasha_layer *l;
-	wl_list_for_each(l, &server->layers, link) {
-		if (!l->layer_surface->initialized || !l->layer_surface->output) {
-			continue;
-		}
-		struct wlr_box full;
-		wlr_output_layout_get_box(server->output_layout, l->layer_surface->output, &full);
+	if (server->shutting_down) {
+		return;
+	}
+	bool changed = false;
+	struct akasha_output *output;
+	wl_list_for_each(output, &server->outputs, link) {
+		struct wlr_box full = output_box(output);
 		struct wlr_box usable = full;
-		wlr_scene_layer_surface_v1_configure(l->scene, &full, &usable);
+		for (int exclusive = 1; exclusive >= 0; exclusive--) {
+			for (int layer = ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY;
+					layer >= ZWLR_LAYER_SHELL_V1_LAYER_BACKGROUND; layer--) {
+				struct akasha_layer *l;
+				wl_list_for_each(l, &server->layers, link) {
+					struct wlr_layer_surface_v1 *ls = l->layer_surface;
+					if (!ls->initialized || ls->output != output->wlr_output ||
+							(int)l->layer != layer ||
+							(ls->current.exclusive_zone > 0) != exclusive) {
+						continue;
+					}
+					wlr_scene_layer_surface_v1_configure(l->scene, &full, &usable);
+				}
+			}
+		}
+		if (!wlr_box_equal(&usable, &output->usable)) {
+			output->usable = usable;
+			changed = true;
+		}
+	}
+	if (changed) {
+		arrange(server);
 	}
 }
 
@@ -80,6 +108,8 @@ static void layer_drop_focus(struct akasha_layer *l) {
 static void handle_map(struct wl_listener *listener, void *data) {
 	struct akasha_layer *l = wl_container_of(listener, l, map);
 	l->mapped = true;
+	/* exclusive zones only count once mapped */
+	layers_arrange(l->server);
 	if (wants_keyboard(l)) {
 		layer_take_focus(l);
 	}
@@ -90,6 +120,7 @@ static void handle_unmap(struct wl_listener *listener, void *data) {
 	struct akasha_layer *l = wl_container_of(listener, l, unmap);
 	l->mapped = false;
 	layer_drop_focus(l);
+	layers_arrange(l->server);
 	input_cursor_refresh(l->server);
 }
 
@@ -121,6 +152,8 @@ static void handle_new_popup(struct wl_listener *listener, void *data) {
 
 static void handle_destroy(struct wl_listener *listener, void *data) {
 	struct akasha_layer *l = wl_container_of(listener, l, destroy);
+	struct akasha_server *server = l->server;
+	bool was_mapped = l->mapped;
 	if (l->mapped) {
 		l->mapped = false;
 		layer_drop_focus(l);
@@ -132,6 +165,9 @@ static void handle_destroy(struct wl_listener *listener, void *data) {
 	wl_list_remove(&l->new_popup.link);
 	wl_list_remove(&l->link);
 	free(l);
+	if (was_mapped) {
+		layers_arrange(server);
+	}
 }
 
 static void handle_new_surface(struct wl_listener *listener, void *data) {

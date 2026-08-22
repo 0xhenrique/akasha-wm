@@ -158,14 +158,24 @@ struct wlr_box output_box(struct akasha_output *output) {
 	return box;
 }
 
+/* Where panes go: the output minus bars, as layers_arrange last worked it out */
+struct wlr_box output_usable(struct akasha_output *output) {
+	struct wlr_box full = output_box(output);
+	struct wlr_box usable;
+	if (wlr_box_intersection(&usable, &full, &output->usable)) {
+		return usable;
+	}
+	return full;
+}
+
 struct wlr_box primary_box(struct akasha_server *server) {
 	if (server->focused_pane) {
-		return output_box(server->focused_pane->output);
+		return output_usable(server->focused_pane->output);
 	}
 	struct akasha_output *output;
 	wl_list_for_each(output, &server->outputs, link) {
 		if (output->root) {
-			return output_box(output);
+			return output_usable(output);
 		}
 	}
 	return (struct wlr_box){ 0 };
@@ -353,7 +363,7 @@ void arrange(struct akasha_server *server) {
 	struct akasha_output *output;
 	wl_list_for_each(output, &server->outputs, link) {
 		if (output->root) {
-			pane_layout(output->root, output_box(output));
+			pane_layout(output->root, output_usable(output));
 		}
 	}
 	struct akasha_view *view;

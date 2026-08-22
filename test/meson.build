@@ -31,6 +31,7 @@ test_clients = {
 	'akasha-test-outputs': [['clients/outputs.c'], []],
 	'akasha-test-ipc': [['clients/ipc.c'], []],
 	'akasha-test-power': [['clients/power.c'], []],
+	'akasha-test-layer': [['clients/layer.c'], []],
 }
 if have_xwayland
 	test_clients += { 'akasha-test-x11window': [['clients/x11window.c'], [dependency('xcb')]] }
@@ -51,7 +52,7 @@ test_env = {
 	'HAVE_XWAYLAND': have_xwayland.to_string(),
 }
 runner = find_program('run.sh')
-foreach t : ['ipc', 'buffers', 'xwayland', 'panes', 'overlay', 'dnd', 'shelf', 'lock', 'outputs', 'supervise', 'xwayland-eager', 'constraints', 'names', 'decorations', 'lockdrag', 'popups', 'input', 'power']
+foreach t : ['ipc', 'buffers', 'xwayland', 'panes', 'overlay', 'dnd', 'shelf', 'lock', 'outputs', 'supervise', 'xwayland-eager', 'constraints', 'names', 'decorations', 'lockdrag', 'popups', 'input', 'power', 'layers']
 	test(t, runner,
 		args: [t] + ({'outputs': ['3'], 'power': ['2']}.get(t, [])),
 		env: test_env,
