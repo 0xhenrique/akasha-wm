@@ -383,6 +383,29 @@ static void buffer_origin(struct akasha_view *view, struct wlr_box box, int *x, 
 	}
 }
 
+/* In a pane on a lit screen, and not behind another buffer's fullscreen */
+static bool buffer_seen(struct akasha_view *buffer) {
+	if (!buffer->pane || buffer->pane->output->powered_off) {
+		return false;
+	}
+	struct akasha_view *other;
+	wl_list_for_each(other, &buffer->server->buffers, link) {
+		if (other != buffer && other->fullscreen && other->pane &&
+				other->pane->output == buffer->pane->output) {
+			return false;
+		}
+	}
+	return true;
+}
+
+static void view_set_suspended(struct akasha_view *view, bool suspended) {
+	if (view->type != VIEW_XDG || !view->xdg_toplevel->base->initialized ||
+			view->xdg_toplevel->scheduled.suspended == suspended) {
+		return;
+	}
+	wlr_xdg_toplevel_set_suspended(view->xdg_toplevel, suspended);
+}
+
 /* Where a visible buffer goes: its pane, or its whole output when fullscreen */
 static struct wlr_box buffer_box(struct akasha_view *view) {
 	return view->fullscreen ? output_box(view->pane->output) : view->pane->box;
@@ -461,6 +484,13 @@ void arrange(struct akasha_server *server) {
 	}
 	wl_list_for_each(view, &server->dialogs, link) {
 		dialog_center(view);
+	}
+	/* Buffers nobody can see are told so, and can stop drawing */
+	wl_list_for_each(view, &server->buffers, link) {
+		view_set_suspended(view, !buffer_seen(view));
+	}
+	wl_list_for_each(view, &server->dialogs, link) {
+		view_set_suspended(view, !buffer_seen(view_root(view)));
 	}
 	borders_update(server);
 	input_cursor_refresh(server);

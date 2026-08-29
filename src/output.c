@@ -284,6 +284,7 @@ static void output_set_power(struct akasha_output *output, bool on) {
 	}
 	output->powered_off = !on;
 	output_manager_update(output->server);
+	arrange(output->server); /* buffers on it are (no longer) suspended */
 }
 
 static void handle_output_power_set_mode(struct wl_listener *listener, void *data) {

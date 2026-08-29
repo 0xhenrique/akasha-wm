@@ -29,8 +29,8 @@ wait_until "[ \"\$(last '$TEST_TMP/a')\" = 'configure 1280 720 fullscreen activa
 window -a b
 expect_state b current
 expect_state a hidden
-# hidden, so not resized until shown again
-wait_until "[ \"\$(last '$TEST_TMP/a')\" = 'configure 1280 720' ]"
+# hidden, so suspended and not resized until shown again
+wait_until "[ \"\$(last '$TEST_TMP/a')\" = 'configure 1280 720 suspended' ]"
 
 # clients can ask, before mapping (mpv --fs) and after
 akasha-test-window -v -a c -F before > "$TEST_TMP/c" &
