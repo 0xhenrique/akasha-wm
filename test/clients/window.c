@@ -15,6 +15,8 @@
  *   -v          print "configure W H [fullscreen] [activated] [suspended]" on each configure
  *   -F WHEN     ask to be fullscreen "before" mapping or "after"; "toggle" asks
  *               after mapping and takes it back a second later
+ *   -w SECS     wait before connecting, like a slow app
+ *   -A SECS     SECS after mapping, activate with $XDG_ACTIVATION_TOKEN (like GTK)
  */
 #define _GNU_SOURCE
 #include <stdbool.h>
@@ -27,6 +29,7 @@
 #include "pointer-constraints-unstable-v1-client-protocol.h"
 #include "relative-pointer-unstable-v1-client-protocol.h"
 #include "xdg-decoration-unstable-v1-client-protocol.h"
+#include "xdg-activation-v1-client-protocol.h"
 #include "xdg-shell-client-protocol.h"
 
 static struct wl_compositor *compositor;
@@ -43,6 +46,7 @@ static struct zwp_relative_pointer_manager_v1 *relative_manager;
 static bool lock_mode;
 static int confine_w, confine_h;
 static struct zxdg_decoration_manager_v1 *deco_manager;
+static struct xdg_activation_v1 *activation;
 static bool decorate;
 static struct zxdg_toplevel_decoration_v1 *decoration;
 
@@ -426,6 +430,8 @@ static void global(void *d, struct wl_registry *r, uint32_t name, const char *if
 			&zwp_relative_pointer_manager_v1_interface, 1);
 	} else if (strcmp(iface, zxdg_decoration_manager_v1_interface.name) == 0) {
 		deco_manager = wl_registry_bind(r, name, &zxdg_decoration_manager_v1_interface, 1);
+	} else if (strcmp(iface, xdg_activation_v1_interface.name) == 0) {
+		activation = wl_registry_bind(r, name, &xdg_activation_v1_interface, 1);
 	}
 }
 
@@ -437,8 +443,9 @@ static const struct wl_registry_listener registry_listener = { global, global_re
 int main(int argc, char *argv[]) {
 	const char *app_id = "test-window", *title = NULL, *new_title = NULL;
 	bool with_dialog = false, orphan = false, with_popup = false;
+	double start_delay = 0, activate_after = -1;
 	int c;
-	while ((c = getopt(argc, argv, "a:nt:u:df:srlc:DopvF:")) != -1) {
+	while ((c = getopt(argc, argv, "a:nt:u:df:srlc:DopvF:w:A:")) != -1) {
 		switch (c) {
 		case 'a': app_id = optarg; break;
 		case 'n': app_id = NULL; break;
@@ -463,10 +470,15 @@ int main(int argc, char *argv[]) {
 		case 'p': with_popup = true; break;
 		case 'v': verbose = true; break;
 		case 'F': fullscreen_when = optarg; break;
+		case 'w': start_delay = atof(optarg); break;
+		case 'A': activate_after = atof(optarg); break;
 		default: return 2;
 		}
 	}
 
+	if (start_delay > 0) {
+		usleep(start_delay * 1e6);
+	}
 	struct wl_display *display = wl_display_connect(NULL);
 	if (!display) {
 		fprintf(stderr, "test-window: no display\n");
@@ -526,6 +538,19 @@ int main(int argc, char *argv[]) {
 		wl_display_roundtrip(display);
 		say("orphaned");
 		return 0;
+	}
+	if (activate_after >= 0) {
+		const char *token = getenv("XDG_ACTIVATION_TOKEN");
+		if (!token || !activation) {
+			say("no token");
+		} else {
+			wl_display_roundtrip(display);
+			wl_display_roundtrip(display);
+			usleep(activate_after * 1e6);
+			xdg_activation_v1_activate(activation, token, main_window.surface);
+			wl_display_roundtrip(display);
+			say("activated");
+		}
 	}
 	if (fullscreen_when && strcmp(fullscreen_when, "before") != 0) {
 		wl_display_roundtrip(display);

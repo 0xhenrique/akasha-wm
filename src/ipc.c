@@ -138,7 +138,8 @@ static void handle_command(struct ipc_client *client, char *line) {
 		wl_list_for_each(view, &server->buffers, link) {
 			const char *title = view_title(view);
 			const char *f[] = { view->name,
-				view == current ? "current" : view->pane ? "visible" : "hidden",
+				view == current ? "current" : view->pane ? "visible" :
+				view->is_new ? "new" : "hidden",
 				title ? title : "" };
 			client_send(client, f, 3);
 		}
@@ -151,6 +152,7 @@ static void handle_command(struct ipc_client *client, char *line) {
 			reply_error(client, "no such buffer");
 			return;
 		}
+		user_activity(server);
 		buffer_show(view);
 		reply_ok(client);
 		return;
@@ -209,6 +211,10 @@ static void handle_command(struct ipc_client *client, char *line) {
 		return;
 	}
 	Arg a = { .s = arg };
+	/* the user moving around, not a launch or an idle daemon */
+	if (action->func != spawn && action->func != output_power && action->func != reload) {
+		user_activity(server);
+	}
 	action->func(server, &a);
 	reply_ok(client);
 }

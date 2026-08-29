@@ -124,6 +124,9 @@ struct akasha_server {
 	struct wl_listener new_inhibitor;
 	struct wl_listener request_cursor_shape;
 	struct wl_listener request_activate;
+	struct wlr_xdg_activation_v1 *activation;
+	struct wl_list launches;        /* launch tokens from spawn, newest first */
+	uint64_t last_activity_msec;    /* last key press or buffer switch by the user */
 	struct wlr_gamma_control_manager_v1 *gamma_mgr;
 	struct wl_listener set_gamma;
 
@@ -250,6 +253,8 @@ struct akasha_view {
 	bool mapped;
 	bool is_dialog;
 	bool fullscreen; /* covers its pane's whole output */
+	bool is_new;           /* opened in the background, not shown yet */
+	uint64_t created_msec; /* when it last asked to appear (initial commit, X map request) */
 	struct akasha_pane *pane; /* pane showing this buffer, NULL if hidden */
 	int req_w, req_h;         /* last size requested from the client */
 	char *name;
@@ -333,6 +338,11 @@ void overlay_stop(struct akasha_server *server);
 
 /* actions.c */
 void spawn(struct akasha_server *server, const Arg *arg);
+uint64_t now_msec(void);
+void user_activity(struct akasha_server *server);
+const char *launch_new(struct akasha_server *server);
+uint64_t launch_claim(struct akasha_server *server, const char *startup_id);
+bool launch_still_waiting(struct akasha_server *server, uint64_t launched_msec);
 void buffer_toggle(struct akasha_server *server, const Arg *arg);
 void buffer_next(struct akasha_server *server, const Arg *arg);
 void buffer_prev(struct akasha_server *server, const Arg *arg);

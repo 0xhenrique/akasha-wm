@@ -109,6 +109,9 @@ static void keyboard_handle_key(struct wl_listener *listener, void *data) {
 		keyboard->wlr_keyboard->xkb_state, keycode, &syms);
 	uint32_t mods = wlr_keyboard_get_modifiers(keyboard->wlr_keyboard) & ~IGNORED_MODS;
 	bool pressed = event->state == WL_KEYBOARD_KEY_STATE_PRESSED;
+	if (pressed) {
+		user_activity(server); /* a window launched a while ago won't take the pane */
+	}
 	session_notify_activity(server);
 
 	/* Modifier tap: armed when pressed alone, fired on release if nothing else happened */
@@ -578,12 +581,14 @@ static void handle_cursor_button(struct wl_listener *listener, void *data) {
 				wl_list_insert(&server->dialogs, &view->link);
 			}
 			if (root->pane && root->pane != server->focused_pane) {
+				user_activity(server);
 				buffer_show(root);
 			}
 			focus_view(server, view);
 		} else if (!view && !server->locked && !server->layer_focus) {
 			struct akasha_pane *pane = pane_at(server, server->cursor->x, server->cursor->y);
 			if (pane && pane != server->focused_pane) {
+				user_activity(server);
 				server->focused_pane = pane;
 				refocus(server);
 			}

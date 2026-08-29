@@ -7,6 +7,7 @@ test_protocol_xml = {
 	'pointer-constraints-unstable-v1': wl_protocol_dir / 'unstable/pointer-constraints/pointer-constraints-unstable-v1.xml',
 	'relative-pointer-unstable-v1': wl_protocol_dir / 'unstable/relative-pointer/relative-pointer-unstable-v1.xml',
 	'xdg-decoration-unstable-v1': wl_protocol_dir / 'unstable/xdg-decoration/xdg-decoration-unstable-v1.xml',
+	'xdg-activation-v1': wl_protocol_dir / 'staging/xdg-activation/xdg-activation-v1.xml',
 }
 test_protocol_src = []
 foreach name, xml : test_protocol_xml
@@ -52,7 +53,7 @@ test_env = {
 	'HAVE_XWAYLAND': have_xwayland.to_string(),
 }
 runner = find_program('run.sh')
-foreach t : ['ipc', 'buffers', 'xwayland', 'panes', 'overlay', 'dnd', 'shelf', 'lock', 'outputs', 'supervise', 'xwayland-eager', 'constraints', 'names', 'decorations', 'lockdrag', 'popups', 'input', 'power', 'layers', 'fullscreen']
+foreach t : ['ipc', 'buffers', 'xwayland', 'panes', 'overlay', 'dnd', 'shelf', 'lock', 'outputs', 'supervise', 'xwayland-eager', 'constraints', 'names', 'decorations', 'lockdrag', 'popups', 'input', 'power', 'layers', 'fullscreen', 'launch']
 	test(t, runner,
 		args: [t] + ({'outputs': ['3'], 'power': ['2']}.get(t, [])),
 		env: test_env,

@@ -1,4 +1,6 @@
 #include <stdlib.h>
+#include <string.h>
+#include <time.h>
 #include <wlr/types/wlr_cursor_shape_v1.h>
 #include <wlr/types/wlr_data_control_v1.h>
 #include <wlr/types/wlr_data_device.h>
@@ -175,11 +177,97 @@ static void handle_new_lock(struct wl_listener *listener, void *data) {
 	alog("session locked");
 }
 
+/*
+ * Launches: spawn hands each child an xdg-activation token (XDG_ACTIVATION_TOKEN,
+ * DESKTOP_STARTUP_ID), so we know when the window it opens was asked for. A new
+ * window takes the pane only if the user is still waiting for it: no key press
+ * or buffer switch since a grace period after the launch.
+ */
+#define LAUNCH_GRACE_MSEC 1000
+
+struct launch {
+	struct wl_list link;
+	struct wlr_xdg_activation_token_v1 *token;
+	uint64_t time_msec;
+	bool claimed;
+	struct wl_listener destroy;
+};
+
+uint64_t now_msec(void) {
+	struct timespec t;
+	clock_gettime(CLOCK_MONOTONIC, &t);
+	return (uint64_t)t.tv_sec * 1000 + t.tv_nsec / 1000000;
+}
+
+void user_activity(struct akasha_server *server) {
+	server->last_activity_msec = now_msec();
+}
+
+bool launch_still_waiting(struct akasha_server *server, uint64_t launched_msec) {
+	return server->last_activity_msec <= launched_msec + LAUNCH_GRACE_MSEC;
+}
+
+/* wlroots drops tokens once used or after 30s */
+static void handle_launch_destroy(struct wl_listener *listener, void *data) {
+	struct launch *launch = wl_container_of(listener, launch, destroy);
+	launch->token->data = NULL;
+	wl_list_remove(&launch->destroy.link);
+	wl_list_remove(&launch->link);
+	free(launch);
+}
+
+/* A token for a child about to be spawned; NULL if none could be made */
+const char *launch_new(struct akasha_server *server) {
+	struct wlr_xdg_activation_token_v1 *token =
+		wlr_xdg_activation_token_v1_create(server->activation);
+	if (!token) {
+		return NULL;
+	}
+	struct launch *launch = calloc(1, sizeof(*launch));
+	launch->token = token;
+	launch->time_msec = now_msec();
+	token->data = launch;
+	launch->destroy.notify = handle_launch_destroy;
+	wl_signal_add(&token->events.destroy, &launch->destroy);
+	wl_list_insert(&server->launches, &launch->link);
+	return wlr_xdg_activation_token_v1_get_name(token);
+}
+
+/*
+ * When the window just mapped was launched, 0 if unknown. X11 windows name their
+ * launch (_NET_STARTUP_ID); Wayland ones only send their token later, so they get
+ * the newest launch nobody has claimed (commands without windows, like volume
+ * keys, would make the oldest one wrong).
+ */
+uint64_t launch_claim(struct akasha_server *server, const char *startup_id) {
+	struct launch *launch, *found = NULL;
+	wl_list_for_each(launch, &server->launches, link) {
+		if (startup_id && strcmp(startup_id,
+				wlr_xdg_activation_token_v1_get_name(launch->token)) == 0) {
+			found = launch;
+			break;
+		}
+		if (!found && !launch->claimed && !startup_id) {
+			found = launch;
+		}
+	}
+	if (!found) {
+		return 0;
+	}
+	found->claimed = true;
+	return found->time_msec;
+}
+
 static void handle_request_activate(struct wl_listener *listener, void *data) {
 	struct akasha_server *server = wl_container_of(listener, server, request_activate);
 	struct wlr_xdg_activation_v1_request_activate_event *event = data;
-	/* Needed so apps can't jump in front on their own. */
-	if (!event->token->seat || server->locked) {
+	struct launch *launch = event->token->data;
+	if (server->locked) {
+		return;
+	}
+	/* Tokens from our launches are honored while the user still waits for them;
+	 * others need a seat (an input event), so apps can't jump in front on their own. */
+	if (launch ? !launch_still_waiting(server, launch->time_msec) : !event->token->seat) {
 		return;
 	}
 	struct wlr_xdg_toplevel *t = wlr_xdg_toplevel_try_from_wlr_surface(event->surface);
@@ -266,9 +354,10 @@ void session_init(struct akasha_server *server) {
 	server->request_cursor_shape.notify = handle_cursor_shape;
 	wl_signal_add(&shape->events.request_set_shape, &server->request_cursor_shape);
 
-	struct wlr_xdg_activation_v1 *activation = wlr_xdg_activation_v1_create(d);
+	wl_list_init(&server->launches);
+	server->activation = wlr_xdg_activation_v1_create(d);
 	server->request_activate.notify = handle_request_activate;
-	wl_signal_add(&activation->events.request_activate, &server->request_activate);
+	wl_signal_add(&server->activation->events.request_activate, &server->request_activate);
 
 	server->gamma_mgr = wlr_gamma_control_manager_v1_create(d);
 	server->set_gamma.notify = handle_set_gamma;

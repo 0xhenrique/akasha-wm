@@ -35,6 +35,7 @@ static void handle_commit(struct wl_listener *listener, void *data) {
 	struct wlr_xdg_toplevel *t = view->xdg_toplevel;
 
 	if (t->base->initial_commit) {
+		view->created_msec = now_msec(); /* again after each unmap */
 		if (t->parent) {
 			wlr_xdg_toplevel_set_size(t, 0, 0);
 		} else {

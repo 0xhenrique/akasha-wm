@@ -152,6 +152,16 @@ static bool view_wants_fullscreen(struct akasha_view *view) {
 	return false;
 }
 
+/* X11 windows can name the launch they come from */
+static const char *view_startup_id(struct akasha_view *view) {
+#ifdef XWAYLAND
+	if (view->type == VIEW_XWAYLAND) {
+		return view->xsurface->startup_id;
+	}
+#endif
+	return NULL;
+}
+
 /* A buffer stays fullscreen while it's in a pane and no other pane on its output has focus */
 static bool fullscreen_allowed(struct akasha_view *view) {
 	struct akasha_pane *focused = view->server->focused_pane;
@@ -442,6 +452,7 @@ void arrange(struct akasha_server *server) {
 		}
 		wlr_scene_node_set_enabled(&view->scene_tree->node, view->pane != NULL);
 		if (view->pane) {
+			view->is_new = false;
 			struct wlr_box box = buffer_box(view);
 			int x, y;
 			buffer_origin(view, box, &x, &y);
@@ -536,7 +547,7 @@ void refocus(struct akasha_server *server) {
 }
 
 static void view_detach(struct akasha_view *view);
-static void view_attach(struct akasha_view *view);
+static void view_attach(struct akasha_view *view, bool fresh);
 
 /* move dialogs out of this view scene tree so they can't be destroyed together */
 void view_release_children(struct akasha_view *view) {
@@ -544,12 +555,13 @@ void view_release_children(struct akasha_view *view) {
 	wl_list_for_each_safe(child, tmp, &view->server->dialogs, link) {
 		if (child->scene_tree->node.parent == view->scene_tree) {
 			view_detach(child);
-			view_attach(child);
+			view_attach(child, false);
 		}
 	}
 }
 
-static void view_attach(struct akasha_view *view) {
+/* fresh: just mapped, rather than a dialog left behind by its parent */
+static void view_attach(struct akasha_view *view, bool fresh) {
 	struct akasha_server *server = view->server;
 	struct akasha_view *parent = view_parent(view);
 	struct akasha_view *root = parent ? view_root(view) : NULL;
@@ -574,6 +586,23 @@ static void view_attach(struct akasha_view *view) {
 		alog("new buffer: %s", view->name);
 		const char *f[] = { "opened", view->name };
 		ipc_event(server, f, 2);
+		/* Don't steal the pane from someone who moved on while it was starting */
+		uint64_t since = fresh ? launch_claim(server, view_startup_id(view)) : 0;
+		if (!since) {
+			/* nobody we know launched it: count from when it appeared */
+			since = view->created_msec ? view->created_msec : now_msec();
+		}
+		struct akasha_pane *pane = server->focused_pane;
+		if (fresh && pane && pane->view &&
+				!launch_still_waiting(server, since)) {
+			view->is_new = true;
+			/* right behind the current buffer, so toggle reaches it */
+			wl_list_remove(&view->link);
+			wl_list_insert(server->buffers.next, &view->link);
+			alog("buffer %s opened in the background", view->name);
+			arrange(server);
+			return;
+		}
 		buffer_show(view);
 		/* asked for fullscreen before mapping (mpv --fs, games) */
 		if (view_wants_fullscreen(view)) {
@@ -593,7 +622,7 @@ static void view_detach(struct akasha_view *view) {
 
 void view_handle_map(struct akasha_view *view) {
 	view->mapped = true;
-	view_attach(view);
+	view_attach(view, true);
 }
 
 void view_handle_unmap(struct akasha_view *view) {
@@ -646,5 +675,5 @@ void view_handle_set_parent(struct wl_listener *listener, void *data) {
 		return;
 	}
 	view_detach(view);
-	view_attach(view);
+	view_attach(view, false);
 }

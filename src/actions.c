@@ -6,6 +6,8 @@
 #include "akasha.h"
 
 void spawn(struct akasha_server *server, const Arg *arg) {
+	/* tells us later whether the user is still waiting for the window */
+	const char *token = launch_new(server);
 	/* Double fork so children are reparented to init and never become our zombies */
 	pid_t pid = fork();
 	if (pid < 0) {
@@ -19,6 +21,10 @@ void spawn(struct akasha_server *server, const Arg *arg) {
 #ifndef XWAYLAND
 			unsetenv("DISPLAY");
 #endif
+			if (token) {
+				setenv("XDG_ACTIVATION_TOKEN", token, true);
+				setenv("DESKTOP_STARTUP_ID", token, true);
+			}
 			execl("/bin/sh", "/bin/sh", "-c", arg->s, (char *)NULL);
 			_exit(127);
 		}
