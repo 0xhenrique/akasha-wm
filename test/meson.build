@@ -8,6 +8,8 @@ test_protocol_xml = {
 	'relative-pointer-unstable-v1': wl_protocol_dir / 'unstable/relative-pointer/relative-pointer-unstable-v1.xml',
 	'xdg-decoration-unstable-v1': wl_protocol_dir / 'unstable/xdg-decoration/xdg-decoration-unstable-v1.xml',
 	'xdg-activation-v1': wl_protocol_dir / 'staging/xdg-activation/xdg-activation-v1.xml',
+	'idle-inhibit-unstable-v1': wl_protocol_dir / 'unstable/idle-inhibit/idle-inhibit-unstable-v1.xml',
+	'ext-idle-notify-v1': wl_protocol_dir / 'staging/ext-idle-notify/ext-idle-notify-v1.xml',
 }
 test_protocol_src = []
 foreach name, xml : test_protocol_xml
@@ -33,6 +35,7 @@ test_clients = {
 	'akasha-test-ipc': [['clients/ipc.c'], []],
 	'akasha-test-power': [['clients/power.c'], []],
 	'akasha-test-layer': [['clients/layer.c'], []],
+	'akasha-test-idle': [['clients/idle.c'], []],
 }
 if have_xwayland
 	test_clients += { 'akasha-test-x11window': [['clients/x11window.c'], [dependency('xcb')]] }
@@ -53,7 +56,7 @@ test_env = {
 	'HAVE_XWAYLAND': have_xwayland.to_string(),
 }
 runner = find_program('run.sh')
-foreach t : ['ipc', 'buffers', 'xwayland', 'panes', 'overlay', 'dnd', 'shelf', 'lock', 'outputs', 'supervise', 'xwayland-eager', 'constraints', 'names', 'decorations', 'lockdrag', 'popups', 'input', 'power', 'layers', 'fullscreen', 'launch', 'suspended']
+foreach t : ['ipc', 'buffers', 'xwayland', 'panes', 'overlay', 'dnd', 'shelf', 'lock', 'outputs', 'supervise', 'xwayland-eager', 'constraints', 'names', 'decorations', 'lockdrag', 'popups', 'input', 'power', 'layers', 'fullscreen', 'launch', 'suspended', 'idle']
 	test(t, runner,
 		args: [t] + ({'outputs': ['3'], 'power': ['2']}.get(t, [])),
 		env: test_env,

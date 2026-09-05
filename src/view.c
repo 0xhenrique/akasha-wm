@@ -398,6 +398,19 @@ static bool buffer_seen(struct akasha_view *buffer) {
 	return true;
 }
 
+/* On screen: a buffer in sight, a dialog over one, or an X11 menu */
+bool view_seen(struct akasha_view *view) {
+	if (!view->mapped) {
+		return false;
+	}
+#ifdef XWAYLAND
+	if (view->unmanaged) {
+		return true;
+	}
+#endif
+	return buffer_seen(view_root(view));
+}
+
 static void view_set_suspended(struct akasha_view *view, bool suspended) {
 	if (view->type != VIEW_XDG || !view->xdg_toplevel->base->initialized ||
 			view->xdg_toplevel->scheduled.suspended == suspended) {
@@ -492,6 +505,7 @@ void arrange(struct akasha_server *server) {
 	wl_list_for_each(view, &server->dialogs, link) {
 		view_set_suspended(view, !buffer_seen(view_root(view)));
 	}
+	idle_inhibit_update(server);
 	borders_update(server);
 	input_cursor_refresh(server);
 }

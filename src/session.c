@@ -16,6 +16,11 @@
 #include <wlr/types/wlr_session_lock_v1.h>
 #include <wlr/types/wlr_single_pixel_buffer_v1.h>
 #include <wlr/types/wlr_xdg_activation_v1.h>
+#include <wlr/types/wlr_layer_shell_v1.h>
+#include <wlr/types/wlr_xdg_shell.h>
+#ifdef XWAYLAND
+#include <wlr/xwayland.h>
+#endif
 #include "akasha.h"
 
 static const float lock_color[4] = { 0.0f, 0.0f, 0.0f, 1.0f };
@@ -125,6 +130,7 @@ static void handle_unlock(struct wl_listener *listener, void *data) {
 	struct akasha_server *server = wl_container_of(listener, server, lock_unlock);
 	lock_release(server);
 	server->locked = false;
+	idle_inhibit_update(server);
 	wlr_scene_node_set_enabled(&server->layer_lock->node, false);
 	wlr_seat_keyboard_notify_clear_focus(server->seat);
 	if (server->layer_focus) {
@@ -152,6 +158,7 @@ static void handle_new_lock(struct wl_listener *listener, void *data) {
 	}
 	server->lock = lock;
 	server->locked = true;
+	idle_inhibit_update(server); /* nothing behind the lock counts */
 	server->new_lock_surface.notify = handle_new_lock_surface;
 	wl_signal_add(&lock->events.new_surface, &server->new_lock_surface);
 	server->lock_unlock.notify = handle_unlock;
@@ -288,17 +295,67 @@ static void handle_cursor_shape(struct wl_listener *listener, void *data) {
 
 struct inhibitor {
 	struct akasha_server *server;
+	struct wlr_idle_inhibitor_v1 *inhibitor;
 	struct wl_listener destroy;
 };
+
+/* A video in a hidden buffer shouldn't keep the screen on */
+static bool inhibitor_counts(struct akasha_server *server, struct wlr_surface *surface) {
+	surface = wlr_surface_get_root_surface(surface);
+	struct wlr_xdg_surface *xdg;
+	/* popups belong to whatever they pop out of */
+	while ((xdg = wlr_xdg_surface_try_from_wlr_surface(surface)) &&
+			xdg->role == WLR_XDG_SURFACE_ROLE_POPUP && xdg->popup->parent) {
+		surface = wlr_surface_get_root_surface(xdg->popup->parent);
+	}
+	if (xdg && xdg->role == WLR_XDG_SURFACE_ROLE_TOPLEVEL) {
+		struct akasha_view *view = view_from_xdg_toplevel(xdg->toplevel);
+		return view && !server->locked && view_seen(view);
+	}
+#ifdef XWAYLAND
+	struct wlr_xwayland_surface *xs = wlr_xwayland_surface_try_from_wlr_surface(surface);
+	if (xs) {
+		struct akasha_view *view = xs->data;
+		return view && !server->locked && view_seen(view);
+	}
+#endif
+	struct wlr_layer_surface_v1 *ls = wlr_layer_surface_v1_try_from_wlr_surface(surface);
+	if (ls) {
+		return !server->locked && surface->mapped;
+	}
+	return surface->mapped; /* lock surfaces and anything else we can't place */
+}
+
+/* Called whenever what's on screen may have changed; skips `going`, being destroyed */
+static void idle_inhibit_update_except(struct akasha_server *server,
+		struct wlr_idle_inhibitor_v1 *going) {
+	bool inhibited = false;
+	struct wlr_idle_inhibitor_v1 *inhibitor;
+	wl_list_for_each(inhibitor, &server->idle_inhibit_mgr->inhibitors, link) {
+		if (inhibitor != going && inhibitor_counts(server, inhibitor->surface)) {
+			inhibited = true;
+			break;
+		}
+	}
+	wlr_idle_notifier_v1_set_inhibited(server->idle_notifier, inhibited);
+}
+
+void idle_inhibit_update(struct akasha_server *server) {
+	if (server->idle_inhibit_mgr && !server->shutting_down) {
+		idle_inhibit_update_except(server, NULL);
+	}
+}
 
 static void handle_inhibitor_destroy(struct wl_listener *listener, void *data) {
 	struct inhibitor *in = wl_container_of(listener, in, destroy);
 	struct akasha_server *server = in->server;
+	struct wlr_idle_inhibitor_v1 *going = in->inhibitor;
 	wl_list_remove(&in->destroy.link);
 	free(in);
 	/* The inhibitor is still in the list while their destroy signal runs */
-	wlr_idle_notifier_v1_set_inhibited(server->idle_notifier,
-		wl_list_length(&server->idle_inhibit_mgr->inhibitors) > 1);
+	if (!server->shutting_down) {
+		idle_inhibit_update_except(server, going);
+	}
 }
 
 static void handle_new_inhibitor(struct wl_listener *listener, void *data) {
@@ -306,9 +363,10 @@ static void handle_new_inhibitor(struct wl_listener *listener, void *data) {
 	struct wlr_idle_inhibitor_v1 *inhibitor = data;
 	struct inhibitor *in = calloc(1, sizeof(*in));
 	in->server = server;
+	in->inhibitor = inhibitor;
 	in->destroy.notify = handle_inhibitor_destroy;
 	wl_signal_add(&inhibitor->events.destroy, &in->destroy);
-	wlr_idle_notifier_v1_set_inhibited(server->idle_notifier, true);
+	idle_inhibit_update(server);
 }
 
 static void handle_set_gamma(struct wl_listener *listener, void *data) {

@@ -340,6 +340,8 @@ void overlay_stop(struct akasha_server *server);
 void spawn(struct akasha_server *server, const Arg *arg);
 uint64_t now_msec(void);
 void user_activity(struct akasha_server *server);
+void idle_inhibit_update(struct akasha_server *server);
+bool view_seen(struct akasha_view *view);
 const char *launch_new(struct akasha_server *server);
 uint64_t launch_claim(struct akasha_server *server, const char *startup_id);
 bool launch_still_waiting(struct akasha_server *server, uint64_t launched_msec);

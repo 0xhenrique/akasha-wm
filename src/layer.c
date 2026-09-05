@@ -110,6 +110,7 @@ static void handle_map(struct wl_listener *listener, void *data) {
 	l->mapped = true;
 	/* exclusive zones only count once mapped */
 	layers_arrange(l->server);
+	idle_inhibit_update(l->server);
 	if (wants_keyboard(l)) {
 		layer_take_focus(l);
 	}
@@ -121,6 +122,7 @@ static void handle_unmap(struct wl_listener *listener, void *data) {
 	l->mapped = false;
 	layer_drop_focus(l);
 	layers_arrange(l->server);
+	idle_inhibit_update(l->server);
 	input_cursor_refresh(l->server);
 }
 

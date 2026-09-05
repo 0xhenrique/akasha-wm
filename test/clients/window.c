@@ -17,6 +17,7 @@
  *               after mapping and takes it back a second later
  *   -w SECS     wait before connecting, like a slow app
  *   -A SECS     SECS after mapping, activate with $XDG_ACTIVATION_TOKEN (like GTK)
+ *   -I          hold an idle inhibitor on the window (like a video player)
  */
 #define _GNU_SOURCE
 #include <stdbool.h>
@@ -30,6 +31,7 @@
 #include "relative-pointer-unstable-v1-client-protocol.h"
 #include "xdg-decoration-unstable-v1-client-protocol.h"
 #include "xdg-activation-v1-client-protocol.h"
+#include "idle-inhibit-unstable-v1-client-protocol.h"
 #include "xdg-shell-client-protocol.h"
 
 static struct wl_compositor *compositor;
@@ -47,6 +49,7 @@ static bool lock_mode;
 static int confine_w, confine_h;
 static struct zxdg_decoration_manager_v1 *deco_manager;
 static struct xdg_activation_v1 *activation;
+static struct zwp_idle_inhibit_manager_v1 *inhibit_manager;
 static bool decorate;
 static struct zxdg_toplevel_decoration_v1 *decoration;
 
@@ -432,6 +435,8 @@ static void global(void *d, struct wl_registry *r, uint32_t name, const char *if
 		deco_manager = wl_registry_bind(r, name, &zxdg_decoration_manager_v1_interface, 1);
 	} else if (strcmp(iface, xdg_activation_v1_interface.name) == 0) {
 		activation = wl_registry_bind(r, name, &xdg_activation_v1_interface, 1);
+	} else if (strcmp(iface, zwp_idle_inhibit_manager_v1_interface.name) == 0) {
+		inhibit_manager = wl_registry_bind(r, name, &zwp_idle_inhibit_manager_v1_interface, 1);
 	}
 }
 
@@ -444,8 +449,9 @@ int main(int argc, char *argv[]) {
 	const char *app_id = "test-window", *title = NULL, *new_title = NULL;
 	bool with_dialog = false, orphan = false, with_popup = false;
 	double start_delay = 0, activate_after = -1;
+	bool inhibit = false;
 	int c;
-	while ((c = getopt(argc, argv, "a:nt:u:df:srlc:DopvF:w:A:")) != -1) {
+	while ((c = getopt(argc, argv, "a:nt:u:df:srlc:DopvF:w:A:I")) != -1) {
 		switch (c) {
 		case 'a': app_id = optarg; break;
 		case 'n': app_id = NULL; break;
@@ -472,6 +478,7 @@ int main(int argc, char *argv[]) {
 		case 'F': fullscreen_when = optarg; break;
 		case 'w': start_delay = atof(optarg); break;
 		case 'A': activate_after = atof(optarg); break;
+		case 'I': inhibit = true; break;
 		default: return 2;
 		}
 	}
@@ -538,6 +545,14 @@ int main(int argc, char *argv[]) {
 		wl_display_roundtrip(display);
 		say("orphaned");
 		return 0;
+	}
+	if (inhibit) {
+		if (!inhibit_manager) {
+			fprintf(stderr, "test-window: idle inhibit unsupported\n");
+			return 1;
+		}
+		zwp_idle_inhibit_manager_v1_create_inhibitor(inhibit_manager, main_window.surface);
+		wl_display_roundtrip(display);
 	}
 	if (activate_after >= 0) {
 		const char *token = getenv("XDG_ACTIVATION_TOKEN");
