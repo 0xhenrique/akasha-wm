@@ -185,6 +185,7 @@ struct akasha_server {
 	struct wl_listener output_manager_apply;
 	struct wl_listener output_manager_test;
 	struct wl_listener output_power_set_mode;
+	const char *new_output_name; /* for output_headless_add */
 
 	pid_t overlay_pid;
 	char overlay_path[4096];
@@ -451,6 +452,8 @@ void output_finish(struct akasha_server *server);
 void output_configure(struct akasha_output *output);
 void output_manager_update(struct akasha_server *server);
 void output_power(struct akasha_server *server, const Arg *arg);
+const char *output_headless_add(struct akasha_server *server, const char *name);
+const char *output_headless_remove(struct akasha_server *server, const char *name);
 
 /* config-file.c */
 void config_load(struct akasha_server *server);

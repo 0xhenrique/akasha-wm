@@ -1,6 +1,8 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#include <wlr/backend/headless.h>
+#include <wlr/backend/multi.h>
 #include <wlr/types/wlr_gamma_control_v1.h>
 #include <wlr/types/wlr_output_management_v1.h>
 #include <wlr/types/wlr_output_power_management_v1.h>
@@ -187,6 +189,9 @@ static void handle_destroy(struct wl_listener *listener, void *data) {
 static void handle_new_output(struct wl_listener *listener, void *data) {
 	struct akasha_server *server = wl_container_of(listener, server, new_output);
 	struct wlr_output *wlr_output = data;
+	if (server->new_output_name) {
+		wlr_output_set_name(wlr_output, server->new_output_name);
+	}
 
 	wlr_output_init_render(wlr_output, server->allocator, server->renderer);
 
@@ -320,6 +325,53 @@ void output_power(struct akasha_server *server, const Arg *arg) {
 	wl_list_for_each(output, &server->outputs, link) {
 		output_set_power(output, on);
 	}
+}
+
+
+/*
+ * Virtual (headless) outputs: plugged and unplugged by name, the way a monitor
+ * comes and goes. Used by the tests; only outputs of the headless backend.
+ */
+static void find_headless(struct wlr_backend *backend, void *data) {
+	if (wlr_backend_is_headless(backend)) {
+		*(struct wlr_backend **)data = backend;
+	}
+}
+
+const char *output_headless_add(struct akasha_server *server, const char *name) {
+	struct wlr_backend *headless = NULL;
+	if (wlr_backend_is_multi(server->backend)) {
+		wlr_multi_for_each_backend(server->backend, find_headless, &headless);
+	} else if (wlr_backend_is_headless(server->backend)) {
+		headless = server->backend;
+	}
+	if (!headless) {
+		return "no headless backend";
+	}
+	struct akasha_output *output;
+	wl_list_for_each(output, &server->outputs, link) {
+		if (strcmp(output->wlr_output->name, name) == 0) {
+			return "name taken";
+		}
+	}
+	server->new_output_name = name;
+	wlr_headless_add_output(headless, 1280, 720);
+	server->new_output_name = NULL;
+	return NULL;
+}
+
+const char *output_headless_remove(struct akasha_server *server, const char *name) {
+	struct akasha_output *output;
+	wl_list_for_each(output, &server->outputs, link) {
+		if (strcmp(output->wlr_output->name, name) == 0) {
+			if (!wlr_output_is_headless(output->wlr_output)) {
+				return "not a headless output";
+			}
+			wlr_output_destroy(output->wlr_output);
+			return NULL;
+		}
+	}
+	return "no such output";
 }
 
 void output_init(struct akasha_server *server) {

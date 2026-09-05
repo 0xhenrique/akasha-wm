@@ -199,6 +199,16 @@ static void handle_command(struct ipc_client *client, char *line) {
 		reply_ok(client);
 		return;
 	}
+	if (strcmp(line, "headless-add") == 0 || strcmp(line, "headless-remove") == 0) {
+		const char *err = !arg ? "missing output name" : line[9] == 'a' ?
+			output_headless_add(server, arg) : output_headless_remove(server, arg);
+		if (err) {
+			reply_error(client, err);
+			return;
+		}
+		reply_ok(client);
+		return;
+	}
 	if (strcmp(line, "subscribe") == 0) {
 		client->subscribed = true;
 		reply_ok(client);
