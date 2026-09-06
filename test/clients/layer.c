@@ -1,10 +1,11 @@
 /*
- * akasha-test-layer [-l LAYER] [-e EDGE] [-s SIZE] [-z ZONE]: a layer-shell bar.
+ * akasha-test-layer [-l LAYER] [-e EDGE] [-s SIZE] [-z ZONE] [-o OUTPUT]: a layer-shell bar.
  *   -l LAYER    background, bottom, top (default) or overlay
  *   -e EDGE     top (default), bottom, left or right: the edge it is anchored to
  *   -s SIZE     thickness in pixels (default 30)
  *   -z ZONE     exclusive zone (default SIZE)
- * Prints "configure W H" for each configure. Exits on closed.
+ *   -o OUTPUT   on that output (by name) instead of letting akasha pick
+ * Prints "configure W H" for each configure, and "closed" before exiting on closed.
  */
 #define _GNU_SOURCE
 #include <stdbool.h>
@@ -21,6 +22,8 @@ static struct wl_shm *shm;
 static struct zwlr_layer_shell_v1 *layer_shell;
 static struct wl_surface *surface;
 static bool closed;
+static const char *output_name;
+static struct wl_output *output;
 
 static void draw(int w, int h) {
 	int stride = w * 4, size = stride * h;
@@ -53,10 +56,39 @@ static void layer_configure(void *data, struct zwlr_layer_surface_v1 *ls, uint32
 
 static void layer_closed(void *data, struct zwlr_layer_surface_v1 *ls) {
 	closed = true;
+	printf("closed\n");
+	fflush(stdout);
 }
 
 static const struct zwlr_layer_surface_v1_listener layer_listener = {
 	layer_configure, layer_closed,
+};
+
+static void output_geometry(void *d, struct wl_output *o, int32_t x, int32_t y, int32_t pw,
+		int32_t ph, int32_t sp, const char *make, const char *model, int32_t t) {
+}
+
+static void output_mode(void *d, struct wl_output *o, uint32_t f, int32_t w, int32_t h, int32_t r) {
+}
+
+static void output_done(void *d, struct wl_output *o) {
+}
+
+static void output_scale(void *d, struct wl_output *o, int32_t s) {
+}
+
+static void output_name_event(void *d, struct wl_output *o, const char *name) {
+	if (output_name && !output && strcmp(name, output_name) == 0) {
+		output = o;
+	}
+}
+
+static void output_description(void *d, struct wl_output *o, const char *desc) {
+}
+
+static const struct wl_output_listener output_listener = {
+	output_geometry, output_mode, output_done, output_scale, output_name_event,
+	output_description,
 };
 
 static void global(void *d, struct wl_registry *r, uint32_t name, const char *iface,
@@ -67,6 +99,9 @@ static void global(void *d, struct wl_registry *r, uint32_t name, const char *if
 		shm = wl_registry_bind(r, name, &wl_shm_interface, 1);
 	} else if (strcmp(iface, zwlr_layer_shell_v1_interface.name) == 0) {
 		layer_shell = wl_registry_bind(r, name, &zwlr_layer_shell_v1_interface, 1);
+	} else if (strcmp(iface, wl_output_interface.name) == 0 && output_name && version >= 4) {
+		struct wl_output *o = wl_registry_bind(r, name, &wl_output_interface, 4);
+		wl_output_add_listener(o, &output_listener, NULL);
 	}
 }
 
@@ -79,12 +114,13 @@ int main(int argc, char *argv[]) {
 	const char *layer_name = "top", *edge = "top";
 	int size = 30, zone = -2;
 	int c;
-	while ((c = getopt(argc, argv, "l:e:s:z:")) != -1) {
+	while ((c = getopt(argc, argv, "l:e:s:z:o:")) != -1) {
 		switch (c) {
 		case 'l': layer_name = optarg; break;
 		case 'e': edge = optarg; break;
 		case 's': size = atoi(optarg); break;
 		case 'z': zone = atoi(optarg); break;
+		case 'o': output_name = optarg; break;
 		default: return 2;
 		}
 	}
@@ -129,9 +165,16 @@ int main(int argc, char *argv[]) {
 		fprintf(stderr, "test-layer: missing globals\n");
 		return 1;
 	}
+	if (output_name) {
+		wl_display_roundtrip(display); /* output names */
+		if (!output) {
+			fprintf(stderr, "test-layer: no output %s\n", output_name);
+			return 1;
+		}
+	}
 	surface = wl_compositor_create_surface(compositor);
 	struct zwlr_layer_surface_v1 *ls = zwlr_layer_shell_v1_get_layer_surface(layer_shell,
-		surface, NULL, layer, "akasha-test-layer");
+		surface, output, layer, "akasha-test-layer");
 	zwlr_layer_surface_v1_add_listener(ls, &layer_listener, NULL);
 	zwlr_layer_surface_v1_set_anchor(ls, anchor);
 	zwlr_layer_surface_v1_set_size(ls, vertical ? size : 0, vertical ? 0 : size);

@@ -85,6 +85,7 @@ static void output_place(struct akasha_output *output, bool enabled,
 		if (output->root) {
 			pane_output_remove(output);
 		}
+		layers_output_gone(server, wo);
 		wlr_output_layout_remove(server->output_layout, wo);
 		return;
 	}
@@ -174,6 +175,7 @@ void output_configure(struct akasha_output *output) {
 static void handle_destroy(struct wl_listener *listener, void *data) {
 	struct akasha_output *output = wl_container_of(listener, output, destroy);
 	struct akasha_server *server = output->server;
+	layers_output_gone(server, output->wlr_output);
 	if (output->root) {
 		pane_output_remove(output);
 	}

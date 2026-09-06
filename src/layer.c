@@ -216,3 +216,17 @@ void layer_init(struct akasha_server *server) {
 void layer_finish(struct akasha_server *server) {
 	wl_list_remove(&server->new_layer_surface.link);
 }
+
+/*
+ * An output went away (unplugged or disabled). wlroots doesn't track a layer
+ * surface's output, so close them here: bars and wallpapers get `closed` and
+ * come back when the output does.
+ */
+void layers_output_gone(struct akasha_server *server, struct wlr_output *wo) {
+	struct akasha_layer *l, *tmp;
+	wl_list_for_each_safe(l, tmp, &server->layers, link) {
+		if (l->layer_surface->output == wo) {
+			wlr_layer_surface_v1_destroy(l->layer_surface);
+		}
+	}
+}

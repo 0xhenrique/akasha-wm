@@ -18,3 +18,22 @@ ctl headless-remove EXTRA || fail "headless-remove"
 akasha-test-outputs list | grep -q "^EXTRA" && fail "EXTRA still listed"
 expect_state one current
 expect_state two hidden
+
+# bars on an output that goes away are closed, so they can come back with it
+ctl headless-add EXTRA || fail "headless-add again"
+akasha-test-layer -o EXTRA > "$TEST_TMP/bar-extra" &
+akasha-test-layer -o HEADLESS-1 > "$TEST_TMP/bar-main" &
+expect_in_file "$TEST_TMP/bar-extra" "^configure 1280 30$"
+expect_in_file "$TEST_TMP/bar-main" "^configure 1280 30$"
+ctl headless-remove EXTRA
+expect_in_file "$TEST_TMP/bar-extra" "^closed$"
+grep -q closed "$TEST_TMP/bar-main" && fail "the other output's bar was closed"
+
+# the same when an output is disabled
+ctl headless-add EXTRA
+akasha-test-layer -o EXTRA > "$TEST_TMP/bar-extra2" &
+expect_in_file "$TEST_TMP/bar-extra2" "^configure 1280 30$"
+expect_eq "$(akasha-test-outputs disable EXTRA)" succeeded "disable EXTRA"
+expect_in_file "$TEST_TMP/bar-extra2" "^closed$"
+grep -q closed "$TEST_TMP/bar-main" && fail "the other output's bar was closed"
+true

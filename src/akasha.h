@@ -430,6 +430,7 @@ void input_apply_config(struct akasha_server *server);
 void layer_init(struct akasha_server *server);
 void layer_finish(struct akasha_server *server);
 void layers_arrange(struct akasha_server *server);
+void layers_output_gone(struct akasha_server *server, struct wlr_output *wo);
 
 /* session.c */
 void session_init(struct akasha_server *server);
