@@ -171,6 +171,7 @@ struct akasha_server {
 	struct wlr_output_layout *output_layout;
 	struct wl_listener layout_change;
 	struct wl_list outputs; /* head is primary */
+	struct wl_list saved_layouts; /* saved_layout.link: panes of outputs that went away */
 	struct wl_listener new_output;
 
 	int ipc_fd;
@@ -227,7 +228,16 @@ struct akasha_pane {
 	float ratio;
 	struct akasha_pane *first, *second;
 	struct akasha_view *view;
+	struct akasha_view *saved_view; /* in a saved layout: what it showed */
 	struct wlr_box box;
+};
+
+/* The pane tree of an output that went away, to restore when it comes back */
+struct saved_layout {
+	struct wl_list link;
+	char *name;
+	struct akasha_pane *root; /* output NULL, views in saved_view */
+	struct akasha_pane *focused; /* the leaf that had focus, or NULL */
 };
 
 enum view_type {
@@ -376,6 +386,8 @@ void pane_layout(struct akasha_pane *pane, struct wlr_box box);
 void pane_display(struct akasha_pane *pane, struct akasha_view *view);
 void pane_output_add(struct akasha_output *output);
 void pane_output_remove(struct akasha_output *output);
+void pane_forget_view(struct akasha_server *server, struct akasha_view *view);
+void pane_saved_finish(struct akasha_server *server);
 struct akasha_view *buffer_first_hidden(struct akasha_server *server);
 
 /* view.c */

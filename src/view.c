@@ -685,6 +685,7 @@ void view_handle_unmap(struct akasha_view *view) {
 		pane_display(pane, NULL);
 	}
 	view_detach(view);
+	pane_forget_view(server, view);
 	if (was_buffer) {
 		alog("buffer closed: %s", view->name);
 		const char *f[] = { "closed", view->name };

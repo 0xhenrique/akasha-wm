@@ -1,4 +1,5 @@
 #include <stdlib.h>
+#include <string.h>
 #include "akasha.h"
 
 static struct akasha_pane *pane_new(struct akasha_output *output, struct akasha_pane *parent) {
@@ -120,20 +121,127 @@ void pane_display(struct akasha_pane *pane, struct akasha_view *view) {
 	pane_set_view(pane, view);
 }
 
+/*
+ * Outputs that go away (unplugged, disabled) leave their pane tree behind, by
+ * output name. When the output comes back it gets the same panes, showing the
+ * same buffers where those are still around and not shown elsewhere.
+ */
+#define MAX_SAVED_LAYOUTS 8
+
+static void saved_layout_free(struct saved_layout *saved) {
+	wl_list_remove(&saved->link);
+	pane_free(saved->root);
+	free(saved->name);
+	free(saved);
+}
+
+static void pane_save_views(struct akasha_pane *pane) {
+	pane->output = NULL;
+	if (pane->split == SPLIT_NONE) {
+		pane->saved_view = pane->view;
+		pane_set_view(pane, NULL);
+		return;
+	}
+	pane_save_views(pane->first);
+	pane_save_views(pane->second);
+}
+
+static void pane_restore_views(struct akasha_pane *pane, struct akasha_output *output) {
+	pane->output = output;
+	if (pane->split == SPLIT_NONE) {
+		struct akasha_view *view = pane->saved_view;
+		pane->saved_view = NULL;
+		if (view && !view->pane) {
+			pane_set_view(pane, view);
+		}
+		return;
+	}
+	pane_restore_views(pane->first, output);
+	pane_restore_views(pane->second, output);
+}
+
+static void pane_forget(struct akasha_pane *pane, struct akasha_view *view) {
+	if (!pane) {
+		return;
+	}
+	if (pane->saved_view == view) {
+		pane->saved_view = NULL;
+	}
+	pane_forget(pane->first, view);
+	pane_forget(pane->second, view);
+}
+
+/* the view stops being a buffer (closed, or became a dialog) */
+void pane_forget_view(struct akasha_server *server, struct akasha_view *view) {
+	struct saved_layout *saved;
+	wl_list_for_each(saved, &server->saved_layouts, link) {
+		pane_forget(saved->root, view);
+	}
+}
+
+void pane_saved_finish(struct akasha_server *server) {
+	struct saved_layout *saved, *tmp;
+	wl_list_for_each_safe(saved, tmp, &server->saved_layouts, link) {
+		saved_layout_free(saved);
+	}
+}
+
+static struct saved_layout *saved_layout_take(struct akasha_server *server, const char *name) {
+	struct saved_layout *saved;
+	wl_list_for_each(saved, &server->saved_layouts, link) {
+		if (strcmp(saved->name, name) == 0) {
+			wl_list_remove(&saved->link);
+			wl_list_init(&saved->link);
+			return saved;
+		}
+	}
+	return NULL;
+}
+
 void pane_output_add(struct akasha_output *output) {
 	struct akasha_server *server = output->server;
-	output->root = pane_new(output, NULL);
+	struct saved_layout *saved = saved_layout_take(server, output->wlr_output->name);
+	struct akasha_pane *focus = NULL;
+	if (saved) {
+		output->root = saved->root;
+		pane_restore_views(output->root, output);
+		focus = saved->focused ? saved->focused : pane_first_leaf(output->root);
+		saved->root = NULL;
+		saved_layout_free(saved);
+	} else {
+		output->root = pane_new(output, NULL);
+		focus = output->root;
+	}
+	/* hotplug doesn't move focus, unless there was nowhere else to be */
 	if (!server->focused_pane) {
-		server->focused_pane = output->root;
-		pane_display(output->root, buffer_first_hidden(server));
+		server->focused_pane = focus;
+		if (!focus->view) {
+			pane_display(focus, buffer_first_hidden(server));
+		}
 	}
 }
 
 void pane_output_remove(struct akasha_output *output) {
 	struct akasha_server *server = output->server;
 	bool had_focus = server->focused_pane && server->focused_pane->output == output;
-	pane_hide_all(output->root);
-	pane_free(output->root);
+	if (server->shutting_down) {
+		pane_hide_all(output->root);
+		pane_free(output->root);
+	} else {
+		struct saved_layout *old = saved_layout_take(server, output->wlr_output->name);
+		if (old) {
+			saved_layout_free(old);
+		}
+		struct saved_layout *saved = calloc(1, sizeof(*saved));
+		saved->name = strdup(output->wlr_output->name);
+		saved->root = output->root;
+		saved->focused = had_focus ? server->focused_pane : NULL;
+		pane_save_views(output->root);
+		wl_list_insert(&server->saved_layouts, &saved->link);
+		if (wl_list_length(&server->saved_layouts) > MAX_SAVED_LAYOUTS) {
+			saved_layout_free(wl_container_of(server->saved_layouts.prev, saved, link));
+		}
+	}
 	output->root = NULL;
 	if (had_focus) {
 		server->focused_pane = NULL;

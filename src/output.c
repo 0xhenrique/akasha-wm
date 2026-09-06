@@ -383,6 +383,7 @@ void output_init(struct akasha_server *server) {
 	wl_signal_add(&server->output_layout->events.change, &server->layout_change);
 
 	wl_list_init(&server->outputs);
+	wl_list_init(&server->saved_layouts);
 	server->new_output.notify = handle_new_output;
 	wl_signal_add(&server->backend->events.new_output, &server->new_output);
 
@@ -404,4 +405,5 @@ void output_finish(struct akasha_server *server) {
 	wl_list_remove(&server->output_manager_apply.link);
 	wl_list_remove(&server->output_manager_test.link);
 	wl_list_remove(&server->output_power_set_mode.link);
+	pane_saved_finish(server);
 }
