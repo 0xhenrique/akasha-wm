@@ -3,6 +3,8 @@
  *   -a APP_ID   app id (default "test-window"); -n for none
  *   -t TITLE    title; -u TITLE changes it to TITLE a second after mapping
  *   -d          also open a child dialog (parent set)
+ *   -L          also open a second window "late" that becomes a dialog of the
+ *               first a second after mapping (prints "parented")
  *   -f WxH      fixed size (min = max)
  *   -s          drag source: pressing the button starts a text/uri-list drag
  *   -r          drop target: accepts text/uri-list, prints "DROPPED <data>"
@@ -447,17 +449,18 @@ static const struct wl_registry_listener registry_listener = { global, global_re
 
 int main(int argc, char *argv[]) {
 	const char *app_id = "test-window", *title = NULL, *new_title = NULL;
-	bool with_dialog = false, orphan = false, with_popup = false;
+	bool with_dialog = false, orphan = false, with_popup = false, late_dialog = false;
 	double start_delay = 0, activate_after = -1;
 	bool inhibit = false;
 	int c;
-	while ((c = getopt(argc, argv, "a:nt:u:df:srlc:DopvF:w:A:I")) != -1) {
+	while ((c = getopt(argc, argv, "a:nt:u:dLf:srlc:DopvF:w:A:I")) != -1) {
 		switch (c) {
 		case 'a': app_id = optarg; break;
 		case 'n': app_id = NULL; break;
 		case 't': title = optarg; break;
 		case 'u': new_title = optarg; break;
 		case 'd': with_dialog = true; break;
+		case 'L': late_dialog = true; break;
 		case 'f':
 			if (sscanf(optarg, "%dx%d", &fixed_w, &fixed_h) != 2) {
 				return 2;
@@ -529,6 +532,16 @@ int main(int argc, char *argv[]) {
 	if (with_dialog) {
 		wl_display_roundtrip(display);
 		window_create(&dialog, &main_window, app_id, "dialog", 0xff606030);
+	}
+	if (late_dialog) {
+		wl_display_roundtrip(display);
+		window_create(&dialog, NULL, "late", "late", 0xff606030);
+		wl_display_roundtrip(display);
+		wl_display_roundtrip(display);
+		sleep(1);
+		xdg_toplevel_set_parent(dialog.toplevel, main_window.toplevel);
+		wl_display_roundtrip(display);
+		say("parented");
 	}
 	if (with_popup) {
 		/* the window is configured and drawn after two roundtrips */

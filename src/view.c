@@ -604,18 +604,24 @@ void view_release_children(struct akasha_view *view) {
 	}
 }
 
+/* a dialog: its parent and the buffer at the top of its family are shown */
+static bool view_becomes_dialog(struct akasha_view *view) {
+	struct akasha_view *parent = view_parent(view);
+	struct akasha_view *root = parent ? view_root(view) : NULL;
+	return parent && parent->mapped && root && root->mapped && !root->is_dialog;
+}
+
 /* fresh: just mapped, rather than a dialog left behind by its parent */
 static void view_attach(struct akasha_view *view, bool fresh) {
 	struct akasha_server *server = view->server;
-	struct akasha_view *parent = view_parent(view);
-	struct akasha_view *root = parent ? view_root(view) : NULL;
+	struct akasha_view *root = view_root(view);
 	view->req_w = view->req_h = -1;
 
-	if (parent && parent->mapped && root && root->mapped && !root->is_dialog) {
+	if (view_becomes_dialog(view)) {
 		view->is_dialog = true;
 		free(view->name);
 		view->name = NULL;
-		wlr_scene_node_reparent(&view->scene_tree->node, parent->scene_tree);
+		wlr_scene_node_reparent(&view->scene_tree->node, view_parent(view)->scene_tree);
 		wlr_scene_node_set_enabled(&view->scene_tree->node, true);
 		wl_list_insert(&server->dialogs, &view->link);
 		dialog_center(view);
@@ -716,7 +722,32 @@ void view_handle_set_app_id(struct wl_listener *listener, void *data) {
 
 void view_handle_set_parent(struct wl_listener *listener, void *data) {
 	struct akasha_view *view = wl_container_of(listener, view, set_parent);
+	struct akasha_server *server = view->server;
 	if (!view->mapped) {
+		return;
+	}
+	bool to_dialog = view_becomes_dialog(view);
+	if (!view->is_dialog && !to_dialog) {
+		return; /* still a buffer */
+	}
+	if (!view->is_dialog) {
+		/* a buffer turning into a dialog leaves its pane like a closed one */
+		struct akasha_pane *pane = view->pane;
+		if (view->fullscreen) {
+			view_set_fullscreen(view, false);
+		}
+		if (pane) {
+			pane_display(pane, NULL);
+		}
+		view_detach(view);
+		pane_forget_view(server, view);
+		alog("buffer %s became a dialog", view->name);
+		const char *f[] = { "closed", view->name };
+		ipc_event(server, f, 2);
+		if (pane) {
+			pane_display(pane, buffer_first_hidden(server));
+		}
+		view_attach(view, false);
 		return;
 	}
 	view_detach(view);
