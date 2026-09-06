@@ -576,6 +576,15 @@ void buffer_show(struct akasha_view *buffer) {
 	announce(server, buffer);
 }
 
+/* An app asking to be shown (xdg-activation, _NET_ACTIVE_WINDOW): its buffer, this dialog on top */
+void view_activate(struct akasha_view *view) {
+	if (view->is_dialog) {
+		wl_list_remove(&view->link);
+		wl_list_insert(&view->server->dialogs, &view->link);
+	}
+	buffer_show(view_root(view));
+}
+
 void refocus(struct akasha_server *server) {
 	if (server->shutting_down) {
 		return;

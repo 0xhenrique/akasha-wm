@@ -14,3 +14,14 @@ sleep 0.8
 expect_eq "$(buffer_count | tr -d ' ')" 2 "transient X11 window must not become a buffer"
 ctl close myapp
 expect_gone myapp
+
+# _NET_ACTIVE_WINDOW from a window in another pane moves the pane focus too
+ctl split-right
+ctl pane-next
+akasha-test-x11window -c Act -A 2 > "$TEST_TMP/act" &
+expect_state act current 150
+ctl pane-next
+expect_state 'myapp<2>' current
+expect_in_file "$TEST_TMP/act" "^activate sent$"
+expect_state act current
+expect_state 'myapp<2>' visible

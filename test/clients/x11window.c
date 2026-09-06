@@ -4,6 +4,7 @@
  *   -d         also map a transient dialog
  *   -F         ask for fullscreen (_NET_WM_STATE) before mapping; prints
  *              "configure W H" whenever the main window's size changes
+ *   -A SECS    SECS after mapping, ask to be activated (_NET_ACTIVE_WINDOW)
  */
 #define _GNU_SOURCE
 #include <stdbool.h>
@@ -51,12 +52,15 @@ static xcb_window_t make_window(xcb_connection_t *c, xcb_screen_t *s, const char
 int main(int argc, char *argv[]) {
 	const char *class = "TestX11";
 	bool dialog = false;
+	double activate_after = -1;
 	int opt;
-	while ((opt = getopt(argc, argv, "c:dF")) != -1) {
+	while ((opt = getopt(argc, argv, "c:dFA:")) != -1) {
 		if (opt == 'c') {
 			class = optarg;
 		} else if (opt == 'F') {
 			fullscreen = true;
+		} else if (opt == 'A') {
+			activate_after = atof(optarg);
 		} else if (opt == 'd') {
 			dialog = true;
 		} else {
@@ -75,6 +79,21 @@ int main(int argc, char *argv[]) {
 		usleep(300000);
 		make_window(c, s, class, main_window);
 		xcb_flush(c);
+	}
+	if (activate_after >= 0) {
+		usleep(activate_after * 1e6);
+		xcb_client_message_event_t ev = {
+			.response_type = XCB_CLIENT_MESSAGE,
+			.format = 32,
+			.window = main_window,
+			.type = atom(c, "_NET_ACTIVE_WINDOW"),
+			.data.data32 = { 1, XCB_CURRENT_TIME, 0 }, /* 1: from an application */
+		};
+		xcb_send_event(c, false, s->root, XCB_EVENT_MASK_SUBSTRUCTURE_NOTIFY |
+			XCB_EVENT_MASK_SUBSTRUCTURE_REDIRECT, (const char *)&ev);
+		xcb_flush(c);
+		printf("activate sent\n");
+		fflush(stdout);
 	}
 	xcb_generic_event_t *e;
 	while ((e = xcb_wait_for_event(c))) {

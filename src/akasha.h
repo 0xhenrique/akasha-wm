@@ -405,6 +405,7 @@ struct wlr_box output_box(struct akasha_output *output);
 struct wlr_box output_usable(struct akasha_output *output);
 struct wlr_box new_buffer_box(struct akasha_server *server);
 void buffer_show(struct akasha_view *buffer);
+void view_activate(struct akasha_view *view);
 void dialog_center(struct akasha_view *view);
 void buffer_reposition(struct akasha_view *view);
 void arrange(struct akasha_server *server);

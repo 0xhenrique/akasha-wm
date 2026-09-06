@@ -114,9 +114,10 @@ static void handle_set_geometry(struct wl_listener *listener, void *data) {
 static void handle_request_activate(struct wl_listener *listener, void *data) {
 	struct akasha_view *view = wl_container_of(listener, view, request_activate);
 	struct akasha_server *server = view->server;
-	if (view->mapped && !view->unmanaged &&
+	/* only buffers in sight: X11 has no tokens to tell a launch from an app jumping in */
+	if (view->mapped && !view->unmanaged && !server->locked &&
 			view_root(view)->pane) {
-		focus_view(server, view);
+		view_activate(view);
 	}
 }
 

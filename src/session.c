@@ -280,7 +280,7 @@ static void handle_request_activate(struct wl_listener *listener, void *data) {
 	struct wlr_xdg_toplevel *t = wlr_xdg_toplevel_try_from_wlr_surface(event->surface);
 	struct akasha_view *view = t ? view_from_xdg_toplevel(t) : NULL;
 	if (view && view->mapped) {
-		buffer_show(view_root(view));
+		view_activate(view);
 	}
 }
 
