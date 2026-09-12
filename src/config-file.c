@@ -429,6 +429,18 @@ static FILE *config_open(char *path, size_t size) {
 	return fopen(path, "r");
 }
 
+/* "value  # comment": a # after a space and before a space (or the end) starts a
+ * comment, so colors (#3a6ccc) and words like a#b are left alone */
+static void strip_comment(char *line) {
+	for (char *h = strchr(line, '#'); h; h = strchr(h + 1, '#')) {
+		if (h > line && (h[-1] == ' ' || h[-1] == '\t') &&
+				(h[1] == '\0' || h[1] == ' ' || h[1] == '\t')) {
+			*h = '\0';
+			return;
+		}
+	}
+}
+
 void config_load(struct akasha_server *server) {
 	struct akasha_config c = { 0 };
 	config_defaults(&c);
@@ -446,6 +458,7 @@ void config_load(struct akasha_server *server) {
 				continue;
 			}
 			char *copy = strdup(p);
+			strip_comment(p);
 			if (!parse_line(server, &c, p)) {
 				alog("%s:%d: cannot parse: %s", path, lineno, copy);
 			}
