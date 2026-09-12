@@ -438,10 +438,20 @@ void dialog_center(struct akasha_view *view) {
 	struct akasha_view *root = view_root(view);
 	struct wlr_box box = root->pane ? buffer_box(root) : primary_box(view->server);
 	struct wlr_box geo = view_geometry(view);
-	view_place(view,
-		box.x + (box.width - geo.width) / 2,
-		box.y + (box.height - geo.height) / 2,
-		0, 0);
+	int x = box.x + (box.width - geo.width) / 2;
+	int y = box.y + (box.height - geo.height) / 2;
+	/* bigger than its pane: kept on the output (minus bars), top-left first */
+	struct wlr_box out = !root->pane ? box : root->fullscreen ?
+		output_box(root->pane->output) : output_usable(root->pane->output);
+	if (x + geo.width > out.x + out.width) {
+		x = out.x + out.width - geo.width;
+	}
+	if (y + geo.height > out.y + out.height) {
+		y = out.y + out.height - geo.height;
+	}
+	x = x < out.x ? out.x : x;
+	y = y < out.y ? out.y : y;
+	view_place(view, x, y, 0, 0);
 }
 
 static void borders_update(struct akasha_server *server) {

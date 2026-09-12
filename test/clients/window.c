@@ -3,6 +3,7 @@
  *   -a APP_ID   app id (default "test-window"); -n for none
  *   -t TITLE    title; -u TITLE changes it to TITLE a second after mapping
  *   -d          also open a child dialog (parent set)
+ *   -S WxH      with -d: the dialog's size
  *   -L          also open a second window "late" that becomes a dialog of the
  *               first a second after mapping (prints "parented")
  *   -f WxH      fixed size (min = max)
@@ -15,6 +16,7 @@
  *   -p          open a popup anchored at the bottom-right corner, flipping when
  *               constrained; prints "popup X Y W H inside|outside" (of the window)
  *   -v          print "configure W H [fullscreen] [activated] [suspended]" on each configure
+ *               and "enter main|dialog X Y" when the pointer enters a window
  *   -F WHEN     ask to be fullscreen "before" mapping or "after"; "toggle" asks
  *               after mapping and takes it back a second later
  *   -w SECS     wait before connecting, like a slow app
@@ -45,6 +47,7 @@ static struct wl_data_device *data_device;
 static bool source_mode, target_mode;
 static struct wl_data_offer *offer;
 static int fixed_w, fixed_h;
+static int dialog_w, dialog_h;
 static struct zwp_pointer_constraints_v1 *constraints;
 static struct zwp_relative_pointer_manager_v1 *relative_manager;
 static bool lock_mode;
@@ -115,6 +118,10 @@ static void toplevel_configure(void *data, struct xdg_toplevel *t, int32_t w, in
 	}
 	win->w = fixed_w ? fixed_w : w;
 	win->h = fixed_h ? fixed_h : h;
+	if (win == &dialog && dialog_w) {
+		win->w = dialog_w;
+		win->h = dialog_h;
+	}
 }
 
 static void toplevel_close(void *data, struct xdg_toplevel *t) {
@@ -263,6 +270,11 @@ static const struct wl_data_source_listener source_listener = {
 
 static void ptr_enter(void *d, struct wl_pointer *p, uint32_t serial, struct wl_surface *s,
 		wl_fixed_t x, wl_fixed_t y) {
+	if (verbose && (s == main_window.surface || s == dialog.surface)) {
+		printf("enter %s %d %d\n", s == main_window.surface ? "main" : "dialog",
+			wl_fixed_to_int(x), wl_fixed_to_int(y));
+		fflush(stdout);
+	}
 }
 
 static void ptr_leave(void *d, struct wl_pointer *p, uint32_t serial, struct wl_surface *s) {
@@ -453,7 +465,7 @@ int main(int argc, char *argv[]) {
 	double start_delay = 0, activate_after = -1;
 	bool inhibit = false;
 	int c;
-	while ((c = getopt(argc, argv, "a:nt:u:dLf:srlc:DopvF:w:A:I")) != -1) {
+	while ((c = getopt(argc, argv, "a:nt:u:dLS:f:srlc:DopvF:w:A:I")) != -1) {
 		switch (c) {
 		case 'a': app_id = optarg; break;
 		case 'n': app_id = NULL; break;
@@ -461,6 +473,11 @@ int main(int argc, char *argv[]) {
 		case 'u': new_title = optarg; break;
 		case 'd': with_dialog = true; break;
 		case 'L': late_dialog = true; break;
+		case 'S':
+			if (sscanf(optarg, "%dx%d", &dialog_w, &dialog_h) != 2) {
+				return 2;
+			}
+			break;
 		case 'f':
 			if (sscanf(optarg, "%dx%d", &fixed_w, &fixed_h) != 2) {
 				return 2;
