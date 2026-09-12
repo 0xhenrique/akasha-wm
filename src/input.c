@@ -69,7 +69,8 @@ static bool handle_builtin_binding(struct akasha_server *server,
 static bool handle_binding(struct akasha_server *server,
 		uint32_t mods, xkb_keysym_t sym) {
 	struct akasha_config *c = &server->config;
-	for (size_t i = 0; i < c->n_bindings; i++) {
+	/* the last matching binding wins; one without an action (unbind) means none */
+	for (size_t i = c->n_bindings; i-- > 0;) {
 		uint32_t want = c->bindings[i].mods;
 		if (want & MOD) {
 			want = (want & ~MOD) | server->modkey;
@@ -77,6 +78,9 @@ static bool handle_binding(struct akasha_server *server,
 		/* with Shift, compare uppercased */
 		xkb_keysym_t got = (mods & WLR_MODIFIER_SHIFT) ? xkb_keysym_to_upper(sym) : sym;
 		if (want == mods && c->bindings[i].keysym == got) {
+			if (!c->bindings[i].func) {
+				return false;
+			}
 			c->bindings[i].func(server, &c->bindings[i].arg);
 			return true;
 		}

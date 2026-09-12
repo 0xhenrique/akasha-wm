@@ -116,34 +116,31 @@ static bool parse_color(const char *s, float out[4]) {
 	return true;
 }
 
+/*
+ * Keys are matched from the last binding back, so a later line wins even when
+ * it spells the modifier differently (Super+x over the default MOD+x). With no
+ * action (unbind), the key is left to the client.
+ */
 static void bind_set(struct akasha_config *c, uint32_t mods, xkb_keysym_t sym,
 		const struct action *action, const char *arg) {
-	struct binding *b = NULL;
-	for (size_t i = 0; i < c->n_bindings; i++) {
-		if (c->bindings[i].mods == mods && c->bindings[i].keysym == sym) {
-			b = &c->bindings[i];
-			binding_free(b);
-			break;
-		}
-	}
-	if (!b) {
-		c->bindings = realloc(c->bindings, (c->n_bindings + 1) * sizeof(struct binding));
-		b = &c->bindings[c->n_bindings++];
-	}
-	*b = (struct binding){ mods, sym, action->func, { 0 }, arg ? strdup(arg) : NULL };
-	b->arg.s = b->owned;
-}
-
-static void bind_remove(struct akasha_config *c, uint32_t mods, xkb_keysym_t sym) {
 	for (size_t i = 0; i < c->n_bindings; i++) {
 		if (c->bindings[i].mods == mods && c->bindings[i].keysym == sym) {
 			binding_free(&c->bindings[i]);
 			memmove(&c->bindings[i], &c->bindings[i + 1],
 				(c->n_bindings - i - 1) * sizeof(struct binding));
 			c->n_bindings--;
-			return;
+			break;
 		}
 	}
+	c->bindings = realloc(c->bindings, (c->n_bindings + 1) * sizeof(struct binding));
+	struct binding *b = &c->bindings[c->n_bindings++];
+	*b = (struct binding){ mods, sym, action ? action->func : NULL, { 0 },
+		arg ? strdup(arg) : NULL };
+	b->arg.s = b->owned;
+}
+
+static void bind_remove(struct akasha_config *c, uint32_t mods, xkb_keysym_t sym) {
+	bind_set(c, mods, sym, NULL, NULL);
 }
 
 static struct output_config *output_config_get(struct akasha_config *c, const char *name) {

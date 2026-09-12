@@ -10,3 +10,14 @@ keys down:Alt_L key:u up:Alt_L
 expect_in_file "$TEST_TMP/hash" "^a#b$"
 keys down:Alt_L key:i up:Alt_L
 expect_in_file "$TEST_TMP/kept" "^kept$"
+
+# a binding spelled with the real modifier replaces the default MOD one
+window -a base
+expect_state base current
+keys down:Alt_L key:3 up:Alt_L
+expect_in_file "$TEST_TMP/over" "^over$"
+expect_state base current
+# and unbinding it that way frees the key (MOD+2 would split)
+keys down:Alt_L key:2 up:Alt_L
+sleep 0.3
+expect_state base current
