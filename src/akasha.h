@@ -198,6 +198,8 @@ struct akasha_server {
 	uint32_t modkey;
 	bool modkey_forced; /* -m given, the config file can't override it */
 	bool mod_tap_armed;
+	uint32_t swallowed[8]; /* keycodes whose press ran a binding, until released */
+	size_t n_swallowed;
 	bool shutting_down;
 };
 
@@ -437,6 +439,7 @@ void xwayland_finish(struct akasha_server *server);
 void input_init(struct akasha_server *server);
 void input_finish(struct akasha_server *server);
 void input_cursor_refresh(struct akasha_server *server);
+void keyboard_enter(struct akasha_server *server, struct wlr_surface *surface, bool bypass_grab);
 void input_apply_config(struct akasha_server *server);
 
 /* layer.c */

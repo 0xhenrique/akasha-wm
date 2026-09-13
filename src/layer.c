@@ -84,12 +84,8 @@ static void layer_take_focus(struct akasha_layer *l) {
 	if (server->locked) {
 		return;
 	}
-	struct wlr_keyboard *kb = wlr_seat_get_keyboard(server->seat);
-	/* wlr_seat_keyboard_enter bypasses grabs so the overlay can work mid-drag. */
-	(server->seat->drag ? wlr_seat_keyboard_enter : wlr_seat_keyboard_notify_enter)(
-		server->seat, l->layer_surface->surface,
-		kb ? kb->keycodes : NULL, kb ? kb->num_keycodes : 0,
-		kb ? &kb->modifiers : NULL);
+	/* bypassing grabs so the overlay can work mid-drag */
+	keyboard_enter(server, l->layer_surface->surface, server->seat->drag != NULL);
 }
 
 static void layer_drop_focus(struct akasha_layer *l) {

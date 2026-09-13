@@ -16,10 +16,7 @@ static void handle_map(struct wl_listener *listener, void *data) {
 		wlr_scene_node_set_position(&view->scene_tree->node, xs->x, xs->y);
 		if (!server->layer_focus && !server->locked &&
 				wlr_xwayland_surface_override_redirect_wants_focus(xs)) {
-			struct wlr_keyboard *kb = wlr_seat_get_keyboard(server->seat);
-			wlr_seat_keyboard_notify_enter(server->seat, xs->surface,
-				kb ? kb->keycodes : NULL, kb ? kb->num_keycodes : 0,
-				kb ? &kb->modifiers : NULL);
+			keyboard_enter(server, xs->surface, false);
 		}
 		return;
 	}

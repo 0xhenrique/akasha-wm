@@ -541,13 +541,7 @@ void focus_view(struct akasha_server *server, struct akasha_view *view) {
 	if (server->layer_focus || server->locked) {
 		return;
 	}
-	struct wlr_keyboard *keyboard = wlr_seat_get_keyboard(seat);
-	if (keyboard != NULL) {
-		wlr_seat_keyboard_notify_enter(seat, surface,
-			keyboard->keycodes, keyboard->num_keycodes, &keyboard->modifiers);
-	} else {
-		wlr_seat_keyboard_notify_enter(seat, surface, NULL, 0, NULL);
-	}
+	keyboard_enter(server, surface, false);
 }
 
 static struct akasha_view *buffer_top_dialog(struct akasha_view *buffer) {

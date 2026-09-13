@@ -2,6 +2,7 @@
  * akasha-test-vkbd: types through zwp_virtual_keyboard_v1 with a full keymap,
  * so modifiers and shifted keys arrive as real key events.
  *   akasha-test-vkbd type:TEXT key:NAME down:NAME up:NAME ...
+ *   wait:SECS keeps the keyboard plugged in that long (a keyboard for the whole test)
  */
 #define _GNU_SOURCE
 #include <stdbool.h>
@@ -130,6 +131,10 @@ int main(int argc, char *argv[]) {
 			return 2;
 		}
 		*val++ = '\0';
+		if (strcmp(arg, "wait") == 0) {
+			usleep(atof(val) * 1e6);
+			continue;
+		}
 		if (strcmp(arg, "type") == 0) {
 			for (char *p = val; *p; p++) {
 				if (!sym_key(xkb_utf32_to_keysym((unsigned char)*p), 0)) {

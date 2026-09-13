@@ -22,6 +22,7 @@
  *   -w SECS     wait before connecting, like a slow app
  *   -A SECS     SECS after mapping, activate with $XDG_ACTIVATION_TOKEN (like GTK)
  *   -I          hold an idle inhibitor on the window (like a video player)
+ *   -k          print "kbd-enter KEYS..." and "key CODE pressed|released"
  */
 #define _GNU_SOURCE
 #include <stdbool.h>
@@ -320,6 +321,46 @@ static const struct wl_pointer_listener pointer_listener = {
 	ptr_frame, ptr_axis_source, ptr_axis_stop, ptr_axis_discrete,
 };
 
+/* -k: keyboard events */
+
+static void kbd_keymap(void *d, struct wl_keyboard *k, uint32_t format, int32_t fd, uint32_t size) {
+	close(fd);
+}
+
+static void kbd_enter(void *d, struct wl_keyboard *k, uint32_t serial, struct wl_surface *s,
+		struct wl_array *keys) {
+	if (s != main_window.surface) {
+		return;
+	}
+	char line[256] = "kbd-enter";
+	size_t n = strlen(line);
+	uint32_t *key;
+	wl_array_for_each(key, keys) {
+		n += snprintf(line + n, n < sizeof(line) ? sizeof(line) - n : 0, " %u", *key);
+	}
+	say(line);
+}
+
+static void kbd_leave(void *d, struct wl_keyboard *k, uint32_t serial, struct wl_surface *s) {
+}
+
+static void kbd_key(void *d, struct wl_keyboard *k, uint32_t serial, uint32_t time,
+		uint32_t key, uint32_t state) {
+	printf("key %u %s\n", key, state == WL_KEYBOARD_KEY_STATE_PRESSED ? "pressed" : "released");
+	fflush(stdout);
+}
+
+static void kbd_modifiers(void *d, struct wl_keyboard *k, uint32_t serial, uint32_t dep,
+		uint32_t lat, uint32_t lock, uint32_t group) {
+}
+
+static void kbd_repeat(void *d, struct wl_keyboard *k, int32_t rate, int32_t delay) {
+}
+
+static const struct wl_keyboard_listener keyboard_listener = {
+	kbd_keymap, kbd_enter, kbd_leave, kbd_key, kbd_modifiers, kbd_repeat,
+};
+
 /* drop target */
 
 static void offer_mime(void *d, struct wl_data_offer *o, const char *mime) {
@@ -463,9 +504,9 @@ int main(int argc, char *argv[]) {
 	const char *app_id = "test-window", *title = NULL, *new_title = NULL;
 	bool with_dialog = false, orphan = false, with_popup = false, late_dialog = false;
 	double start_delay = 0, activate_after = -1;
-	bool inhibit = false;
+	bool inhibit = false, keys = false;
 	int c;
-	while ((c = getopt(argc, argv, "a:nt:u:dLS:f:srlc:DopvF:w:A:I")) != -1) {
+	while ((c = getopt(argc, argv, "a:nt:u:dLS:f:srlc:DopvF:w:A:Ik")) != -1) {
 		switch (c) {
 		case 'a': app_id = optarg; break;
 		case 'n': app_id = NULL; break;
@@ -499,6 +540,7 @@ int main(int argc, char *argv[]) {
 		case 'w': start_delay = atof(optarg); break;
 		case 'A': activate_after = atof(optarg); break;
 		case 'I': inhibit = true; break;
+		case 'k': keys = true; break;
 		default: return 2;
 		}
 	}
@@ -521,6 +563,9 @@ int main(int argc, char *argv[]) {
 	wl_data_device_add_listener(data_device, &data_device_listener, NULL);
 	struct wl_pointer *pointer = wl_seat_get_pointer(seat);
 	wl_pointer_add_listener(pointer, &pointer_listener, NULL);
+	if (keys) {
+		wl_keyboard_add_listener(wl_seat_get_keyboard(seat), &keyboard_listener, NULL);
+	}
 
 	window_create(&main_window, NULL, app_id, title, source_mode ? 0xff306030 : 0xff303060);
 	if ((lock_mode || confine_w) && (!constraints || !relative_manager)) {

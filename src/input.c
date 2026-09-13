@@ -101,6 +101,51 @@ static void keyboard_handle_modifiers(struct wl_listener *listener, void *data) 
 	}
 }
 
+/*
+ * Keys whose press ran a binding: the client never saw the press, so it
+ * doesn't get the release either, and a window entered while they're still
+ * held (MOD+o) doesn't see them as pressed.
+ */
+static bool key_swallowed(struct akasha_server *server, uint32_t keycode) {
+	for (size_t i = 0; i < server->n_swallowed; i++) {
+		if (server->swallowed[i] == keycode) {
+			return true;
+		}
+	}
+	return false;
+}
+
+static void key_swallow(struct akasha_server *server, uint32_t keycode) {
+	if (!key_swallowed(server, keycode) && server->n_swallowed < LENGTH(server->swallowed)) {
+		server->swallowed[server->n_swallowed++] = keycode;
+	}
+}
+
+static bool key_unswallow(struct akasha_server *server, uint32_t keycode) {
+	for (size_t i = 0; i < server->n_swallowed; i++) {
+		if (server->swallowed[i] == keycode) {
+			server->swallowed[i] = server->swallowed[--server->n_swallowed];
+			return true;
+		}
+	}
+	return false;
+}
+
+/* Keyboard focus to a surface, with the keys held minus swallowed ones.
+ * bypass_grab: wlr_seat_keyboard_enter, so the overlay can work mid-drag. */
+void keyboard_enter(struct akasha_server *server, struct wlr_surface *surface, bool bypass_grab) {
+	struct wlr_keyboard *kb = wlr_seat_get_keyboard(server->seat);
+	uint32_t keys[WLR_KEYBOARD_KEYS_CAP];
+	size_t n = 0;
+	for (size_t i = 0; kb && i < kb->num_keycodes; i++) {
+		if (!key_swallowed(server, kb->keycodes[i])) {
+			keys[n++] = kb->keycodes[i];
+		}
+	}
+	(bypass_grab ? wlr_seat_keyboard_enter : wlr_seat_keyboard_notify_enter)(
+		server->seat, surface, kb ? keys : NULL, n, kb ? &kb->modifiers : NULL);
+}
+
 static void keyboard_handle_key(struct wl_listener *listener, void *data) {
 	struct akasha_keyboard *keyboard = wl_container_of(listener, keyboard, key);
 	struct akasha_server *server = keyboard->server;
@@ -129,10 +174,17 @@ static void keyboard_handle_key(struct wl_listener *listener, void *data) {
 
 	bool handled = false;
 	if (pressed) {
+		/* before running it, in case the binding moves keyboard focus */
+		key_swallow(server, event->keycode);
 		for (int i = 0; i < nsyms && !handled; i++) {
 			handled = handle_builtin_binding(server, mods, syms[i]) ||
 				(!server->locked && handle_binding(server, mods, syms[i]));
 		}
+		if (!handled) {
+			key_unswallow(server, event->keycode);
+		}
+	} else {
+		handled = key_unswallow(server, event->keycode);
 	}
 
 	if (!handled) {
@@ -455,10 +507,7 @@ static void drag_refocus(void *data) {
 		/* never the overlay or a buffer under the lock screen */
 		session_lock_refocus(server);
 	} else if (server->layer_focus) {
-		struct wlr_keyboard *kb = wlr_seat_get_keyboard(server->seat);
-		wlr_seat_keyboard_notify_enter(server->seat, server->layer_focus,
-			kb ? kb->keycodes : NULL, kb ? kb->num_keycodes : 0,
-			kb ? &kb->modifiers : NULL);
+		keyboard_enter(server, server->layer_focus, false);
 	} else {
 		refocus(server);
 	}

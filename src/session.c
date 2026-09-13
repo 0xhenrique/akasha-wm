@@ -39,10 +39,7 @@ bool session_locked(struct akasha_server *server) {
 }
 
 static void lock_focus(struct akasha_server *server, struct wlr_surface *surface) {
-	struct wlr_keyboard *kb = wlr_seat_get_keyboard(server->seat);
-	wlr_seat_keyboard_notify_enter(server->seat, surface,
-		kb ? kb->keycodes : NULL, kb ? kb->num_keycodes : 0,
-		kb ? &kb->modifiers : NULL);
+	keyboard_enter(server, surface, false);
 }
 
 void session_lock_arrange(struct akasha_server *server) {
