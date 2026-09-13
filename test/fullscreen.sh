@@ -6,6 +6,8 @@ expect_in_file "$TEST_TMP/bar" "^configure 1280 30$"
 akasha-test-window -v -a a > "$TEST_TMP/a" &
 expect_state a current
 expect_in_file "$TEST_TMP/a" "^configure 1280 690"
+# fullscreen is the only window state there is, so apps hide minimize/maximize
+expect_in_file "$TEST_TMP/a" "^wm-caps fullscreen$"
 
 # the action toggles it
 ctl fullscreen

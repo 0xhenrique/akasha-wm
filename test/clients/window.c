@@ -137,6 +137,19 @@ static void toplevel_bounds(void *data, struct xdg_toplevel *t, int32_t w, int32
 }
 
 static void toplevel_caps(void *data, struct xdg_toplevel *t, struct wl_array *caps) {
+	if (!verbose || data != &main_window) {
+		return;
+	}
+	char line[128] = "wm-caps";
+	uint32_t *c;
+	wl_array_for_each(c, caps) {
+		const char *name = *c == XDG_TOPLEVEL_WM_CAPABILITIES_WINDOW_MENU ? " window-menu" :
+			*c == XDG_TOPLEVEL_WM_CAPABILITIES_MAXIMIZE ? " maximize" :
+			*c == XDG_TOPLEVEL_WM_CAPABILITIES_FULLSCREEN ? " fullscreen" :
+			*c == XDG_TOPLEVEL_WM_CAPABILITIES_MINIMIZE ? " minimize" : " ?";
+		strncat(line, name, sizeof(line) - strlen(line) - 1);
+	}
+	say(line);
 }
 
 static const struct xdg_toplevel_listener toplevel_listener = {

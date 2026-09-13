@@ -36,6 +36,8 @@ static void handle_commit(struct wl_listener *listener, void *data) {
 
 	if (t->base->initial_commit) {
 		view->created_msec = now_msec(); /* again after each unmap */
+		/* no minimize or maximize here: GTK4/libadwaita drop those buttons */
+		wlr_xdg_toplevel_set_wm_capabilities(t, WLR_XDG_TOPLEVEL_WM_CAPABILITIES_FULLSCREEN);
 		if (t->parent) {
 			wlr_xdg_toplevel_set_size(t, 0, 0);
 		} else {
