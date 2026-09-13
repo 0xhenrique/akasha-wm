@@ -23,9 +23,11 @@
  *   -A SECS     SECS after mapping, activate with $XDG_ACTIVATION_TOKEN (like GTK)
  *   -I          hold an idle inhibitor on the window (like a video player)
  *   -k          print "kbd-enter KEYS..." and "key CODE pressed|released"
+ *   -T          hung app: ignore close requests and SIGTERM
  */
 #define _GNU_SOURCE
 #include <stdbool.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -70,6 +72,7 @@ struct window {
 
 static struct window main_window, dialog, popup;
 static bool verbose;
+static bool stubborn; /* -T */
 static const char *fullscreen_when; /* -F before|after */
 
 static void say(const char *msg) {
@@ -127,7 +130,7 @@ static void toplevel_configure(void *data, struct xdg_toplevel *t, int32_t w, in
 
 static void toplevel_close(void *data, struct xdg_toplevel *t) {
 	struct window *win = data;
-	win->closed = true;
+	win->closed = !stubborn;
 }
 
 static void toplevel_bounds(void *data, struct xdg_toplevel *t, int32_t w, int32_t h) {
@@ -506,7 +509,7 @@ int main(int argc, char *argv[]) {
 	double start_delay = 0, activate_after = -1;
 	bool inhibit = false, keys = false;
 	int c;
-	while ((c = getopt(argc, argv, "a:nt:u:dLS:f:srlc:DopvF:w:A:Ik")) != -1) {
+	while ((c = getopt(argc, argv, "a:nt:u:dLS:f:srlc:DopvF:w:A:IkT")) != -1) {
 		switch (c) {
 		case 'a': app_id = optarg; break;
 		case 'n': app_id = NULL; break;
@@ -541,6 +544,7 @@ int main(int argc, char *argv[]) {
 		case 'A': activate_after = atof(optarg); break;
 		case 'I': inhibit = true; break;
 		case 'k': keys = true; break;
+		case 'T': stubborn = true; signal(SIGTERM, SIG_IGN); break;
 		default: return 2;
 		}
 	}

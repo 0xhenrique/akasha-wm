@@ -216,6 +216,7 @@ int main(int argc, char *argv[]) {
 
 	wl_list_init(&server.buffers);
 	wl_list_init(&server.dialogs);
+	wl_list_init(&server.kills);
 	xdg_init(&server);
 	layer_init(&server);
 	input_init(&server);
@@ -271,6 +272,7 @@ int main(int argc, char *argv[]) {
 	wl_display_run(server.wl_display);
 	server.shutting_down = true;
 	overlay_stop(&server);
+	kills_finish(&server);
 
 	if (server.session) {
 		Arg env = { .s = "systemctl --user unset-environment "

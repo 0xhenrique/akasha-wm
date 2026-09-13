@@ -1,9 +1,16 @@
+#define _GNU_SOURCE
+#include <errno.h>
+#include <signal.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/syscall.h>
 #include <sys/wait.h>
 #include <unistd.h>
 #include <wlr/util/log.h>
 #include "akasha.h"
+#ifdef XWAYLAND
+#include <xcb/xcb.h>
+#endif
 
 void spawn(struct akasha_server *server, const Arg *arg) {
 	/* tells us later whether the user is still waiting for the window */
@@ -64,9 +71,117 @@ void buffer_prev(struct akasha_server *server, const Arg *arg) {
 	buffer_show(next);
 }
 
+/* arg: a buffer name, or the focused window */
 void buffer_kill(struct akasha_server *server, const Arg *arg) {
-	if (server->focused) {
-		view_close(server->focused);
+	struct akasha_view *view = arg && arg->s ? buffer_by_name(server, arg->s) : server->focused;
+	if (view) {
+		view_close(view);
+	}
+}
+
+/*
+ * kill!: what Emacs does to a buffer's process. SIGTERM to the app behind the
+ * buffer, SIGKILL if it's still there a few seconds later. It takes every
+ * window of that process along (one xfce4-terminal process has them all).
+ */
+#define KILL_GRACE_MS 3000
+
+struct pending_kill {
+	struct wl_list link;
+	struct akasha_server *server;
+	int pidfd;
+	pid_t pid;
+	struct wl_event_source *timer;
+	struct wl_event_source *exited;
+};
+
+static void pending_kill_free(struct pending_kill *k) {
+	wl_event_source_remove(k->timer);
+	wl_event_source_remove(k->exited);
+	close(k->pidfd);
+	wl_list_remove(&k->link);
+	free(k);
+}
+
+static int handle_kill_timer(void *data) {
+	struct pending_kill *k = data;
+	alog("pid %d ignored SIGTERM; sending SIGKILL", (int)k->pid);
+	syscall(SYS_pidfd_send_signal, k->pidfd, SIGKILL, NULL, 0);
+	pending_kill_free(k);
+	return 0;
+}
+
+static int handle_kill_exited(int fd, uint32_t mask, void *data) {
+	pending_kill_free(data);
+	return 0;
+}
+
+static pid_t view_pid(struct akasha_view *view) {
+	pid_t pid = 0;
+	switch (view->type) {
+	case VIEW_XDG:
+		wl_client_get_credentials(wl_resource_get_client(view->xdg_toplevel->resource),
+			&pid, NULL, NULL);
+		break;
+#ifdef XWAYLAND
+	case VIEW_XWAYLAND:
+		pid = view->xsurface->pid;
+		break;
+#endif
+	}
+	return pid;
+}
+
+static void view_kill(struct akasha_server *server, struct akasha_view *view) {
+	pid_t pid = view_pid(view);
+	if (pid <= 1 || pid == getpid() || pid == server->overlay_pid) {
+#ifdef XWAYLAND
+		/* X11 apps that hide their pid: cut their X connection instead */
+		xcb_connection_t *xcb = view->type == VIEW_XWAYLAND && server->xwayland ?
+			wlr_xwayland_get_xwm_connection(server->xwayland) : NULL;
+		if (xcb) {
+			alog("kill! %s: no pid, closing its X connection", view->name);
+			xcb_kill_client(xcb, view->xsurface->window_id);
+			xcb_flush(xcb);
+			return;
+		}
+#endif
+		alog("kill! %s: no pid to kill", view->name);
+		return;
+	}
+	int pidfd = syscall(SYS_pidfd_open, pid, 0);
+	if (pidfd < 0) {
+		alog("kill! %s: pid %d: %s", view->name, (int)pid, strerror(errno));
+		return;
+	}
+	alog("kill! %s: SIGTERM to pid %d", view->name, (int)pid);
+	if (syscall(SYS_pidfd_send_signal, pidfd, SIGTERM, NULL, 0) < 0) {
+		close(pidfd);
+		return;
+	}
+	struct wl_event_loop *loop = wl_display_get_event_loop(server->wl_display);
+	struct pending_kill *k = calloc(1, sizeof(*k));
+	k->server = server;
+	k->pidfd = pidfd;
+	k->pid = pid;
+	k->timer = wl_event_loop_add_timer(loop, handle_kill_timer, k);
+	k->exited = wl_event_loop_add_fd(loop, pidfd, WL_EVENT_READABLE, handle_kill_exited, k);
+	wl_event_source_timer_update(k->timer, KILL_GRACE_MS);
+	wl_list_insert(&server->kills, &k->link);
+}
+
+/* arg: a buffer name, or the focused window */
+void buffer_kill_force(struct akasha_server *server, const Arg *arg) {
+	struct akasha_view *view = arg && arg->s ? buffer_by_name(server, arg->s) : server->focused;
+	if (view) {
+		view_kill(server, view);
+	}
+}
+
+void kills_finish(struct akasha_server *server) {
+	struct pending_kill *k, *tmp;
+	wl_list_for_each_safe(k, tmp, &server->kills, link) {
+		pending_kill_free(k);
 	}
 }
 
@@ -101,6 +216,7 @@ static const struct action actions[] = {
 	{ "prev", buffer_prev },
 	{ "toggle", buffer_toggle },
 	{ "kill", buffer_kill },
+	{ "kill!", buffer_kill_force },
 	{ "fullscreen", buffer_fullscreen },
 	{ "overlay", overlay_toggle },
 	{ "quit", quit },

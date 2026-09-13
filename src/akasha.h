@@ -126,6 +126,7 @@ struct akasha_server {
 	struct wl_listener request_activate;
 	struct wlr_xdg_activation_v1 *activation;
 	struct wl_list launches;        /* launch tokens from spawn, newest first */
+	struct wl_list kills;           /* kill! waiting to send SIGKILL */
 	uint64_t last_activity_msec;    /* last key press or buffer switch by the user */
 	struct wlr_gamma_control_manager_v1 *gamma_mgr;
 	struct wl_listener set_gamma;
@@ -362,6 +363,8 @@ void buffer_toggle(struct akasha_server *server, const Arg *arg);
 void buffer_next(struct akasha_server *server, const Arg *arg);
 void buffer_prev(struct akasha_server *server, const Arg *arg);
 void buffer_kill(struct akasha_server *server, const Arg *arg);
+void buffer_kill_force(struct akasha_server *server, const Arg *arg);
+void kills_finish(struct akasha_server *server);
 void buffer_fullscreen(struct akasha_server *server, const Arg *arg);
 void buffer_list_log(struct akasha_server *server, const Arg *arg);
 void quit(struct akasha_server *server, const Arg *arg);
