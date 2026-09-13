@@ -5,6 +5,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include <unistd.h>
 #include "overlay.h"
 
@@ -53,61 +54,188 @@ static bool is_text(const char *mime) {
 	return strncmp(mime, "text/", 5) == 0 || strcmp(mime, "UTF8_STRING") == 0;
 }
 
-/* Reads everything the other side writes, up to ITEM_MAX. */
-static char *read_pipe(int fd, size_t *len) {
-	size_t cap = 4096;
-	char *buf = malloc(cap);
-	*len = 0;
-	while (buf) {
-		struct pollfd pfd = { .fd = fd, .events = POLLIN };
-		if (poll(&pfd, 1, 2000) <= 0) {
-			break;
-		}
-		if (*len == cap) {
-			if (cap >= ITEM_MAX) {
-				free(buf);
-				return NULL;
-			}
-			cap *= 2;
-			char *grown = realloc(buf, cap);
-			if (!grown) {
-				free(buf);
-				return NULL;
-			}
-			buf = grown;
-		}
-		ssize_t n = read(fd, buf + *len, cap - *len);
-		if (n < 0 && errno == EINTR) {
-			continue;
-		}
-		if (n <= 0) {
-			break;
-		}
-		*len += n;
-	}
-	close(fd);
-	if (buf && *len == 0) {
-		free(buf);
-		return NULL;
-	}
-	return buf;
+/*
+ * Clipboard and drag-and-drop pipes are read and written from the main loop,
+ * so an app that is slow or never reads (or never writes) can't hang the
+ * overlay. A transfer with no progress for TRANSFER_IDLE_MS is dropped.
+ */
+static uint64_t now_msec(void) {
+	struct timespec ts;
+	clock_gettime(CLOCK_MONOTONIC, &ts);
+	return (uint64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
 }
 
-static void write_all(int fd, const char *data, size_t len) {
-	int flags = fcntl(fd, F_GETFL);
-	fcntl(fd, F_SETFL, flags & ~O_NONBLOCK);
-	while (len > 0) {
-		ssize_t n = write(fd, data, len);
-		if (n < 0 && errno == EINTR) {
-			continue;
+static struct transfer *transfer_new(struct overlay *o, int fd) {
+	for (size_t i = 0; i < LENGTH(o->transfers); i++) {
+		struct transfer *t = &o->transfers[i];
+		if (t->fd < 0) {
+			memset(t, 0, sizeof(*t));
+			t->fd = fd;
+			t->last_msec = now_msec();
+			fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK);
+			return t;
 		}
-		if (n <= 0) {
-			break;
-		}
-		data += n;
-		len -= n;
 	}
 	close(fd);
+	return NULL;
+}
+
+static void shelf_push(struct overlay *o, char *mime, char *data, size_t len);
+static void dnd_offer_destroy(struct wl_data_offer *offer);
+
+static void transfer_end(struct overlay *o, struct transfer *t, bool complete) {
+	close(t->fd);
+	t->fd = -1;
+	bool shelved = false;
+	if (!t->writing && complete && t->len > 0) {
+		shelf_push(o, t->mime, t->data, t->len);
+		t->mime = t->data = NULL;
+		shelved = true;
+		if (t->dnd_offer) {
+			o->column = 1;
+		}
+	}
+	if (t->dnd_offer) {
+		wl_data_offer_finish(t->dnd_offer);
+		dnd_offer_destroy(t->dnd_offer);
+	}
+	if (t->dnd_offer || (shelved && o->visible)) {
+		render(o);
+	}
+	free(t->data);
+	free(t->mime);
+	t->data = t->mime = NULL;
+	t->dnd_offer = NULL;
+}
+
+/* Reads what the other side writes into a new shelf item, up to ITEM_MAX */
+static void transfer_read(struct overlay *o, int fd, const char *mime,
+		struct wl_data_offer *dnd_offer) {
+	struct transfer *t = transfer_new(o, fd);
+	if (!t) {
+		if (dnd_offer) {
+			dnd_offer_destroy(dnd_offer);
+		}
+		return;
+	}
+	t->mime = strdup(mime);
+	t->dnd_offer = dnd_offer;
+}
+
+/* Sends a copy of an item, so it can change on the shelf meanwhile */
+static void transfer_write(struct overlay *o, int fd, const struct item *item) {
+	struct transfer *t = transfer_new(o, fd);
+	if (!t) {
+		return;
+	}
+	t->writing = true;
+	t->data = malloc(item->len ? item->len : 1);
+	if (!t->data) {
+		transfer_end(o, t, false);
+		return;
+	}
+	memcpy(t->data, item->data, item->len);
+	t->len = item->len;
+}
+
+static void transfer_progress(struct overlay *o, struct transfer *t) {
+	for (;;) {
+		ssize_t n;
+		if (t->writing) {
+			if (t->off == t->len) {
+				transfer_end(o, t, true);
+				return;
+			}
+			n = write(t->fd, t->data + t->off, t->len - t->off);
+		} else {
+			if (t->len == t->cap) {
+				size_t cap = t->cap ? t->cap * 2 : 4096;
+				char *grown = cap <= ITEM_MAX ? realloc(t->data, cap) : NULL;
+				if (!grown) {
+					transfer_end(o, t, false);
+					return;
+				}
+				t->data = grown;
+				t->cap = cap;
+			}
+			n = read(t->fd, t->data + t->len, t->cap - t->len);
+			if (n == 0) {
+				transfer_end(o, t, true);
+				return;
+			}
+		}
+		if (n < 0) {
+			if (errno == EINTR) {
+				continue;
+			}
+			if (errno != EAGAIN) {
+				transfer_end(o, t, false);
+			}
+			return;
+		}
+		t->last_msec = now_msec();
+		if (t->writing) {
+			t->off += n;
+		} else {
+			t->len += n;
+		}
+	}
+}
+
+size_t shelf_pollfds(struct overlay *o, struct pollfd *fds) {
+	size_t n = 0;
+	for (size_t i = 0; i < LENGTH(o->transfers); i++) {
+		struct transfer *t = &o->transfers[i];
+		if (t->fd >= 0) {
+			fds[n++] = (struct pollfd){ .fd = t->fd,
+				.events = t->writing ? POLLOUT : POLLIN };
+		}
+	}
+	return n;
+}
+
+int shelf_poll_timeout(struct overlay *o) {
+	int64_t timeout = -1;
+	uint64_t now = now_msec();
+	for (size_t i = 0; i < LENGTH(o->transfers); i++) {
+		struct transfer *t = &o->transfers[i];
+		if (t->fd >= 0) {
+			int64_t left = (int64_t)(t->last_msec + TRANSFER_IDLE_MS) - (int64_t)now;
+			left = left < 0 ? 0 : left;
+			timeout = timeout < 0 || left < timeout ? left : timeout;
+		}
+	}
+	return (int)timeout;
+}
+
+void shelf_dispatch(struct overlay *o, const struct pollfd *fds, size_t n) {
+	for (size_t i = 0; i < n; i++) {
+		if (!fds[i].revents) {
+			continue;
+		}
+		for (size_t j = 0; j < LENGTH(o->transfers); j++) {
+			struct transfer *t = &o->transfers[j];
+			if (t->fd == fds[i].fd) {
+				transfer_progress(o, t);
+				break;
+			}
+		}
+	}
+	uint64_t now = now_msec();
+	for (size_t j = 0; j < LENGTH(o->transfers); j++) {
+		struct transfer *t = &o->transfers[j];
+		if (t->fd >= 0 && now - t->last_msec >= TRANSFER_IDLE_MS) {
+			transfer_end(o, t, false);
+		}
+	}
+}
+
+void shelf_finish(struct overlay *o) {
+	for (size_t j = 0; j < LENGTH(o->transfers); j++) {
+		if (o->transfers[j].fd >= 0) {
+			transfer_end(o, &o->transfers[j], false);
+		}
+	}
 }
 
 static void item_free(struct item *item) {
@@ -226,7 +354,7 @@ static void offer_item(struct item *item, void (*offer)(void *, const char *), v
 static void clip_send(void *data, struct ext_data_control_source_v1 *source,
 		const char *mime, int32_t fd) {
 	struct overlay *o = data;
-	write_all(fd, o->clip_item.data, o->clip_item.len);
+	transfer_write(o, fd, &o->clip_item);
 }
 
 static void clip_cancelled(void *data, struct ext_data_control_source_v1 *source) {
@@ -301,14 +429,7 @@ static void dc_selection(void *data, struct ext_data_control_device_v1 *device,
 	ext_data_control_offer_v1_receive(offer, info->mime, fds[1]);
 	close(fds[1]);
 	wl_display_flush(o->display);
-	size_t len;
-	char *buf = read_pipe(fds[0], &len);
-	if (buf) {
-		shelf_push(o, strdup(info->mime), buf, len);
-		if (o->visible) {
-			render(o);
-		}
-	}
+	transfer_read(o, fds[0], info->mime, NULL);
 	dc_offer_destroy(offer);
 }
 
@@ -351,7 +472,7 @@ static void drag_target(void *data, struct wl_data_source *source, const char *m
 
 static void drag_send(void *data, struct wl_data_source *source, const char *mime, int32_t fd) {
 	struct overlay *o = data;
-	write_all(fd, o->drag_item.data, o->drag_item.len);
+	transfer_write(o, fd, &o->drag_item);
 }
 
 static void drag_cancelled(void *data, struct wl_data_source *source) {
@@ -469,19 +590,17 @@ static void dd_drop(void *data, struct wl_data_device *device) {
 		return;
 	}
 	int fds[2];
-	if (pipe2(fds, O_CLOEXEC) == 0) {
-		wl_data_offer_receive(offer, info->mime, fds[1]);
-		close(fds[1]);
-		wl_display_flush(o->display);
-		size_t len;
-		char *buf = read_pipe(fds[0], &len);
-		if (buf) {
-			shelf_push(o, strdup(info->mime), buf, len);
-			o->column = 1;
-		}
+	if (pipe2(fds, O_CLOEXEC) < 0) {
+		wl_data_offer_finish(offer);
+		dnd_offer_destroy(offer);
+		render(o);
+		return;
 	}
-	wl_data_offer_finish(offer);
-	dnd_offer_destroy(offer);
+	wl_data_offer_receive(offer, info->mime, fds[1]);
+	close(fds[1]);
+	wl_display_flush(o->display);
+	/* finished, and shown on the shelf, once it has all arrived */
+	transfer_read(o, fds[0], info->mime, offer);
 	render(o);
 }
 
@@ -501,6 +620,9 @@ static const struct wl_data_device_listener data_device_listener = {
 };
 
 void shelf_init(struct overlay *o) {
+	for (size_t i = 0; i < LENGTH(o->transfers); i++) {
+		o->transfers[i].fd = -1;
+	}
 	if (o->ddm && o->seat) {
 		o->data_device = wl_data_device_manager_get_data_device(o->ddm, o->seat);
 		wl_data_device_add_listener(o->data_device, &data_device_listener, o);

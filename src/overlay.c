@@ -3,6 +3,7 @@
 #include <errno.h>
 #include <linux/input-event-codes.h>
 #include <poll.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -1007,6 +1008,8 @@ static int subscribe(const char *path) {
 int main(void) {
 	struct overlay o = { .running = true, .repeat_rate = 25, .repeat_delay = 600,
 		.scale = 1, .press_shelf = -1 };
+	/* an app closing its end mid-paste is an error from write, not the end of us */
+	signal(SIGPIPE, SIG_IGN);
 	o.socket_path = getenv("AKASHA_SOCKET");
 	if (!o.socket_path) {
 		fprintf(stderr, "akasha-overlay: AKASHA_SOCKET not set\n");
@@ -1040,13 +1043,14 @@ int main(void) {
 		}
 		wl_display_flush(o.display);
 
-		struct pollfd fds[] = {
+		struct pollfd fds[4 + LENGTH(o.transfers)] = {
 			{ .fd = wl_display_get_fd(o.display), .events = POLLIN },
 			{ .fd = o.ipc_fd, .events = POLLIN },
 			{ .fd = o.repeat_fd, .events = POLLIN },
 			{ .fd = o.clock_fd, .events = POLLIN },
 		};
-		if (poll(fds, LENGTH(fds), -1) < 0 && errno != EINTR) {
+		size_t n_transfers = shelf_pollfds(&o, fds + 4);
+		if (poll(fds, 4 + n_transfers, shelf_poll_timeout(&o)) < 0 && errno != EINTR) {
 			wl_display_cancel_read(o.display);
 			break;
 		}
@@ -1079,8 +1083,10 @@ int main(void) {
 				read(o.clock_fd, &count, sizeof(count)) == sizeof(count)) {
 			render(&o);
 		}
+		shelf_dispatch(&o, fds + 4, n_transfers);
 	}
 
+	shelf_finish(&o);
 	hide(&o);
 	wl_display_disconnect(o.display);
 	return 0;

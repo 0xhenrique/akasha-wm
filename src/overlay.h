@@ -4,6 +4,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <poll.h>
 #include <cairo.h>
 #include <wayland-client.h>
 #include <wayland-cursor.h>
@@ -43,6 +44,19 @@ struct offer_info {
 	int rank;
 	bool secret;
 	bool ours;
+};
+
+#define TRANSFER_IDLE_MS 10000
+
+/* A clipboard or drag-and-drop pipe being read or written (overlay-shelf.c) */
+struct transfer {
+	int fd; /* -1: free */
+	bool writing;
+	char *data; /* reading: what came so far; writing: a copy of the item */
+	size_t len, cap, off;
+	char *mime; /* reading: for the shelf item */
+	struct wl_data_offer *dnd_offer; /* reading a drop: finished at the end */
+	uint64_t last_msec; /* last progress */
 };
 
 struct overlay {
@@ -107,6 +121,7 @@ struct overlay {
 	struct item drag_item;
 	struct wl_data_offer *dnd_offer;
 	bool dnd_over;
+	struct transfer transfers[8];
 
 	struct rect buffer_rects[ROWS_MAX];
 	size_t n_buffer_rects;
@@ -126,5 +141,9 @@ void shelf_set_clipboard(struct overlay *o, size_t index);
 void shelf_remove(struct overlay *o, size_t index);
 void shelf_start_drag(struct overlay *o, size_t index);
 void shelf_dnd_listen(struct overlay *o);
+size_t shelf_pollfds(struct overlay *o, struct pollfd *fds);
+int shelf_poll_timeout(struct overlay *o);
+void shelf_dispatch(struct overlay *o, const struct pollfd *fds, size_t n);
+void shelf_finish(struct overlay *o);
 
 #endif

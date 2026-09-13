@@ -2,6 +2,8 @@
  * akasha-test-clip: clipboard through ext-data-control.
  *   set TEXT   owns the clipboard until someone else copies
  *   get        prints the clipboard text
+ *   big N      like set, with N bytes of "a" (more than a pipe holds)
+ *   hold       starts a paste and never reads it (an app that hangs)
  */
 #define _GNU_SOURCE
 #include <stdbool.h>
@@ -80,8 +82,10 @@ static const struct ext_data_control_device_v1_listener device_listener = {
 };
 
 int main(int argc, char *argv[]) {
-	if (argc < 2 || (strcmp(argv[1], "set") == 0 && argc < 3)) {
-		fprintf(stderr, "usage: clip set TEXT | clip get\n");
+	const char *cmd = argc > 1 ? argv[1] : "";
+	bool set = strcmp(cmd, "set") == 0, big = strcmp(cmd, "big") == 0;
+	if (argc < 2 || ((set || big) && argc < 3)) {
+		fprintf(stderr, "usage: clip set TEXT | big N | get | hold\n");
 		return 2;
 	}
 	struct wl_display *display = wl_display_connect(NULL);
@@ -97,8 +101,16 @@ int main(int argc, char *argv[]) {
 	struct ext_data_control_device_v1 *device =
 		ext_data_control_manager_v1_get_data_device(manager, seat);
 
-	if (strcmp(argv[1], "set") == 0) {
-		text = argv[2];
+	if (set || big) {
+		if (big) {
+			size_t n = strtoul(argv[2], NULL, 10);
+			char *buf = malloc(n + 1);
+			memset(buf, 'a', n);
+			buf[n] = '\0';
+			text = buf;
+		} else {
+			text = argv[2];
+		}
 		struct ext_data_control_source_v1 *source =
 			ext_data_control_manager_v1_create_data_source(manager);
 		ext_data_control_source_v1_add_listener(source, &source_listener, NULL);
@@ -123,6 +135,12 @@ int main(int argc, char *argv[]) {
 	ext_data_control_offer_v1_receive(selection, "text/plain;charset=utf-8", fds[1]);
 	close(fds[1]);
 	wl_display_flush(display);
+	if (strcmp(cmd, "hold") == 0) {
+		printf("holding\n");
+		fflush(stdout);
+		sleep(60);
+		return 0;
+	}
 	char buf[4096];
 	ssize_t n;
 	while ((n = read(fds[0], buf, sizeof(buf))) > 0) {
