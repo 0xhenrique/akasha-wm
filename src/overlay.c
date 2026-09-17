@@ -790,7 +790,9 @@ static void handle_ptr_enter(void *data, struct wl_pointer *pointer, uint32_t se
 	o->px = wl_fixed_to_double(x);
 	o->py = wl_fixed_to_double(y);
 	if (!o->cursor_theme) {
-		o->cursor_theme = wl_cursor_theme_load(getenv("XCURSOR_THEME"), 24, o->shm);
+		const char *size = getenv("XCURSOR_SIZE");
+		o->cursor_theme = wl_cursor_theme_load(getenv("XCURSOR_THEME"),
+			size && atoi(size) > 0 ? atoi(size) : 24, o->shm);
 	}
 	struct wl_cursor *cursor = o->cursor_theme ?
 		wl_cursor_theme_get_cursor(o->cursor_theme, "default") : NULL;

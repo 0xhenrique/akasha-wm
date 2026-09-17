@@ -33,6 +33,7 @@ static void config_clear(struct akasha_config *c) {
 	free(c->xkb_variant);
 	free(c->xkb_options);
 	free(c->xkb_model);
+	free(c->cursor_theme);
 	memset(c, 0, sizeof(*c));
 }
 
@@ -396,6 +397,23 @@ static bool parse_line(struct akasha_server *server, struct akasha_config *c, ch
 		} else {
 			return false;
 		}
+		return true;
+	}
+	if (strcmp(cmd, "cursor") == 0) {
+		/* cursor THEME [SIZE] */
+		char *size = rest + strcspn(rest, " \t");
+		if (*size) {
+			*size++ = '\0';
+			size += strspn(size, " \t");
+		}
+		char *end;
+		long n = *size ? strtol(size, &end, 10) : 0;
+		if (!*rest || (*size && (*end || n <= 0 || n > 512))) {
+			return false;
+		}
+		free(c->cursor_theme);
+		c->cursor_theme = strdup(rest);
+		c->cursor_size = n;
 		return true;
 	}
 	if (strcmp(cmd, "repeat") == 0) {

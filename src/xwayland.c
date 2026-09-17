@@ -193,10 +193,11 @@ static void handle_new_surface(struct wl_listener *listener, void *data) {
 	wl_signal_add(&xs->events.map_request, &view->map_request);
 }
 
-static void handle_ready(struct wl_listener *listener, void *data) {
-	struct akasha_server *server = wl_container_of(listener, server, xwayland_ready);
-	wlr_xwayland_set_seat(server->xwayland, server->seat);
-
+/* X11 windows without a cursor of their own show this one */
+void xwayland_update_cursor(struct akasha_server *server) {
+	if (!server->xwayland) {
+		return;
+	}
 	struct wlr_xcursor *xcursor =
 		wlr_xcursor_manager_get_xcursor(server->cursor_mgr, "default", 1);
 	if (xcursor) {
@@ -205,6 +206,12 @@ static void handle_ready(struct wl_listener *listener, void *data) {
 			wlr_xcursor_image_get_buffer(image),
 			image->hotspot_x, image->hotspot_y);
 	}
+}
+
+static void handle_ready(struct wl_listener *listener, void *data) {
+	struct akasha_server *server = wl_container_of(listener, server, xwayland_ready);
+	wlr_xwayland_set_seat(server->xwayland, server->seat);
+	xwayland_update_cursor(server);
 	alog("Xwayland ready on DISPLAY=%s", server->xwayland->display_name);
 }
 

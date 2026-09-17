@@ -252,6 +252,7 @@ void reload(struct akasha_server *server, const Arg *arg) {
 		wlr_scene_rect_set_color(server->border[i], server->config.border_color);
 	}
 	input_apply_config(server);
+	cursor_theme_apply(server);
 	struct akasha_output *output;
 	wl_list_for_each(output, &server->outputs, link) {
 		output_configure(output);

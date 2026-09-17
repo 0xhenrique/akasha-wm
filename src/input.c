@@ -398,6 +398,58 @@ void input_apply_config(struct akasha_server *server) {
 	}
 }
 
+/*
+ * The cursor theme: `cursor THEME [SIZE]` from the config, else the
+ * XCURSOR_THEME / XCURSOR_SIZE akasha was started with. Exported to apps, so
+ * their cursors match ours.
+ */
+void cursor_theme_apply(struct akasha_server *server) {
+	static bool saved;
+	static char *env_theme;
+	static int env_size;
+	if (!saved) {
+		saved = true;
+		const char *t = getenv("XCURSOR_THEME"), *s = getenv("XCURSOR_SIZE");
+		env_theme = t && *t ? strdup(t) : NULL;
+		env_size = s ? atoi(s) : 0;
+	}
+	const char *theme = server->config.cursor_theme ? server->config.cursor_theme : env_theme;
+	int size = server->config.cursor_size > 0 ? server->config.cursor_size :
+		env_size > 0 ? env_size : 24;
+	struct wlr_xcursor_manager *old = server->cursor_mgr;
+	if (old && old->size == (uint32_t)size &&
+			(old->name ? theme && strcmp(old->name, theme) == 0 : !theme)) {
+		return;
+	}
+	if (theme) {
+		setenv("XCURSOR_THEME", theme, true);
+	} else {
+		unsetenv("XCURSOR_THEME");
+	}
+	char size_str[16];
+	snprintf(size_str, sizeof(size_str), "%d", size);
+	setenv("XCURSOR_SIZE", size_str, true);
+
+	server->cursor_mgr = wlr_xcursor_manager_create(theme, size);
+	wlr_xcursor_manager_load(server->cursor_mgr, 1);
+	struct akasha_output *output;
+	wl_list_for_each(output, &server->outputs, link) {
+		wlr_xcursor_manager_load(server->cursor_mgr, output->wlr_output->scale);
+	}
+	if (old) {
+		/* the cursor holds the old manager while it shows one of its images */
+		wlr_cursor_set_xcursor(server->cursor, server->cursor_mgr, "default");
+		wlr_xcursor_manager_destroy(old);
+		alog("cursor theme: %s, size %d", theme ? theme : "default", size);
+	}
+#ifdef XWAYLAND
+	xwayland_update_cursor(server);
+#endif
+	if (old) {
+		input_cursor_refresh(server);
+	}
+}
+
 /* Virtual keyboards keymaps */
 static void new_keyboard(struct akasha_server *server,
 		struct wlr_input_device *device, bool set_keymap) {
@@ -676,8 +728,7 @@ void input_cursor_refresh(struct akasha_server *server) {
 void input_init(struct akasha_server *server) {
 	server->cursor = wlr_cursor_create();
 	wlr_cursor_attach_output_layout(server->cursor, server->output_layout);
-	server->cursor_mgr = wlr_xcursor_manager_create(NULL, 24);
-	wlr_xcursor_manager_load(server->cursor_mgr, 1);
+	cursor_theme_apply(server);
 
 	server->cursor_motion.notify = handle_cursor_motion;
 	wl_signal_add(&server->cursor->events.motion, &server->cursor_motion);

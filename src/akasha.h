@@ -66,6 +66,8 @@ struct akasha_config {
 	int border_width;
 	int repeat_rate, repeat_delay;
 	char *xkb_layout, *xkb_variant, *xkb_options, *xkb_model;
+	char *cursor_theme; /* NULL: XCURSOR_THEME */
+	int cursor_size;    /* 0: XCURSOR_SIZE or 24 */
 	enum { XWAYLAND_LAZY, XWAYLAND_EAGER, XWAYLAND_OFF } xwayland;
 	struct output_config *outputs;
 	size_t n_outputs;
@@ -436,6 +438,7 @@ void xdg_finish(struct akasha_server *server);
 #ifdef XWAYLAND
 void xwayland_init(struct akasha_server *server);
 void xwayland_finish(struct akasha_server *server);
+void xwayland_update_cursor(struct akasha_server *server);
 #endif
 
 /* input.c */
@@ -444,6 +447,7 @@ void input_finish(struct akasha_server *server);
 void input_cursor_refresh(struct akasha_server *server);
 void keyboard_enter(struct akasha_server *server, struct wlr_surface *surface, bool bypass_grab);
 void input_apply_config(struct akasha_server *server);
+void cursor_theme_apply(struct akasha_server *server);
 
 /* layer.c */
 void layer_init(struct akasha_server *server);
