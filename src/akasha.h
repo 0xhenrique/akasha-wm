@@ -94,6 +94,7 @@ struct akasha_server {
 	struct wlr_scene_tree *layer_border;
 	struct wlr_scene_rect *border[4];
 	struct wlr_scene_tree *layer_top;
+	struct wlr_scene_tree *layer_popups; /* menus of background/bottom layer surfaces */
 	struct wlr_scene_tree *layer_fullscreen; /* above bars, below the overlay */
 	struct wlr_scene_tree *layer_unmanaged;
 	struct wlr_scene_tree *layer_overlay;

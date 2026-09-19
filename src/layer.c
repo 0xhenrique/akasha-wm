@@ -8,6 +8,7 @@ struct akasha_layer {
 	struct akasha_server *server;
 	struct wlr_layer_surface_v1 *layer_surface;
 	struct wlr_scene_layer_surface_v1 *scene;
+	struct wlr_scene_tree *popups; /* background/bottom: above buffers, follows the surface */
 	enum zwlr_layer_shell_v1_layer layer;
 	bool mapped;
 	struct wl_listener map;
@@ -16,6 +17,8 @@ struct akasha_layer {
 	struct wl_listener destroy;
 	struct wl_listener new_popup;
 };
+
+static void popups_follow(struct akasha_layer *l);
 
 static struct wlr_scene_tree *layer_tree(struct akasha_server *server,
 		enum zwlr_layer_shell_v1_layer layer) {
@@ -59,6 +62,7 @@ void layers_arrange(struct akasha_server *server) {
 						continue;
 					}
 					wlr_scene_layer_surface_v1_configure(l->scene, &full, &usable);
+					popups_follow(l);
 				}
 			}
 		}
@@ -70,6 +74,15 @@ void layers_arrange(struct akasha_server *server) {
 	if (changed) {
 		arrange(server);
 	}
+}
+
+/* Menus of background/bottom surfaces would be under the buffers in the
+ * surface's own tree: they live above, at the surface's position */
+static void popups_follow(struct akasha_layer *l) {
+	int x, y;
+	wlr_scene_node_coords(&l->scene->tree->node, &x, &y);
+	wlr_scene_node_set_position(&l->popups->node, x, y);
+	wlr_scene_node_set_enabled(&l->popups->node, l->mapped);
 }
 
 static bool wants_keyboard(struct akasha_layer *l) {
@@ -145,7 +158,8 @@ static void handle_commit(struct wl_listener *listener, void *data) {
 
 static void handle_new_popup(struct wl_listener *listener, void *data) {
 	struct akasha_layer *l = wl_container_of(listener, l, new_popup);
-	popup_create(l->server, data, l->scene->tree);
+	popup_create(l->server, data, l->layer < ZWLR_LAYER_SHELL_V1_LAYER_TOP ?
+		l->popups : l->scene->tree);
 }
 
 static void handle_destroy(struct wl_listener *listener, void *data) {
@@ -162,6 +176,7 @@ static void handle_destroy(struct wl_listener *listener, void *data) {
 	wl_list_remove(&l->destroy.link);
 	wl_list_remove(&l->new_popup.link);
 	wl_list_remove(&l->link);
+	wlr_scene_node_destroy(&l->popups->node);
 	free(l);
 	if (was_mapped) {
 		layers_arrange(server);
@@ -188,6 +203,7 @@ static void handle_new_surface(struct wl_listener *listener, void *data) {
 	l->layer = ls->pending.layer;
 	l->scene = wlr_scene_layer_surface_v1_create(layer_tree(server, l->layer), ls);
 	ls->data = l->scene->tree;
+	l->popups = wlr_scene_tree_create(server->layer_popups);
 
 	l->map.notify = handle_map;
 	wl_signal_add(&ls->surface->events.map, &l->map);

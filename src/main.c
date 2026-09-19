@@ -207,6 +207,7 @@ int main(int argc, char *argv[]) {
 			server.config.border_color);
 	}
 	server.layer_top = wlr_scene_tree_create(&server.scene->tree);
+	server.layer_popups = wlr_scene_tree_create(&server.scene->tree);
 	server.layer_fullscreen = wlr_scene_tree_create(&server.scene->tree);
 	server.layer_unmanaged = wlr_scene_tree_create(&server.scene->tree);
 	server.layer_overlay = wlr_scene_tree_create(&server.scene->tree);
