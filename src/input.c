@@ -591,9 +591,11 @@ static struct akasha_view *view_at(struct akasha_server *server,
 		double lx, double ly, struct wlr_surface **surface,
 		double *sx, double *sy) {
 	struct wlr_scene_node *node = NULL;
+	/* top to bottom, as in the scene */
 	struct wlr_scene_tree *layers[] = {
-		server->layer_overlay, server->layer_unmanaged, server->layer_popups,
-		server->layer_top, server->layer_buffers, server->layer_bottom, server->layer_background,
+		server->layer_overlay, server->layer_unmanaged, server->layer_fullscreen,
+		server->layer_popups, server->layer_top, server->layer_buffers,
+		server->layer_bottom, server->layer_background,
 	};
 	if (server->locked) {
 		node = wlr_scene_node_at(&server->layer_lock->node, lx, ly, sx, sy);

@@ -50,6 +50,16 @@ ctl pane-next
 sleep 0.3
 expect_eq "$(last "$TEST_TMP/d")" "configure 1280 720 fullscreen activated" "pane-next with one pane ended fullscreen"
 
+# the pointer reaches the fullscreen buffer, even where the bar is underneath
+# (y 20: under the window while it still has its old height, centered)
+ctl fullscreen
+wait_until "[ \"\$(last '$TEST_TMP/d')\" = 'configure 1280 690 activated' ]"
+pointer_start
+pointer abs 600 20
+entered=$(grep -c "^enter main" "$TEST_TMP/d")
+ctl fullscreen
+wait_until '[ "$(grep -c "^enter main" "$TEST_TMP/d")" -gt "$entered" ]'
+
 [ "$HAVE_XWAYLAND" = true ] || exit 0
 akasha-test-x11window -c Fs -F > "$TEST_TMP/x" &
 expect_state fs current 150
