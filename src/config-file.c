@@ -29,6 +29,11 @@ static void config_clear(struct akasha_config *c) {
 		free(c->autostart[i]);
 	}
 	free(c->autostart);
+	for (size_t i = 0; i < c->n_rules; i++) {
+		free(c->rules[i].app_id);
+		free(c->rules[i].title);
+	}
+	free(c->rules);
 	free(c->xkb_layout);
 	free(c->xkb_variant);
 	free(c->xkb_options);
@@ -324,6 +329,61 @@ static bool parse_keyboard(struct akasha_config *c, char *rest) {
 	return true;
 }
 
+/* Next word of *s, "double quoted" if it has spaces; NULL at the end */
+static char *next_word(char **s) {
+	char *p = *s + strspn(*s, " \t");
+	if (!*p) {
+		return NULL;
+	}
+	char *start = p, *out = p;
+	bool quoted = false;
+	for (; *p && (quoted || (*p != ' ' && *p != '\t')); p++) {
+		if (*p == '"') {
+			quoted = !quoted;
+		} else {
+			*out++ = *p;
+		}
+	}
+	if (*p) {
+		p++;
+	}
+	*out = '\0';
+	*s = p;
+	if (quoted) {
+		*start = '\0'; /* unterminated: a word nothing accepts */
+	}
+	return start;
+}
+
+/* rule [app_id=GLOB] [title=GLOB] float|background... */
+static bool parse_rule(struct akasha_config *c, char *rest) {
+	struct window_rule r = { 0 };
+	bool action = false, ok = true;
+	char *word;
+	while (ok && (word = next_word(&rest))) {
+		if (strncmp(word, "app_id=", 7) == 0 && !r.app_id) {
+			r.app_id = strdup(word + 7);
+		} else if (strncmp(word, "title=", 6) == 0 && !r.title) {
+			r.title = strdup(word + 6);
+		} else if (strcmp(word, "float") == 0) {
+			r.floating = action = true;
+		} else if (strcmp(word, "background") == 0) {
+			r.background = action = true;
+		} else {
+			ok = false;
+		}
+	}
+	ok = ok && action && (r.app_id || r.title);
+	if (!ok) {
+		free(r.app_id);
+		free(r.title);
+		return false;
+	}
+	c->rules = realloc(c->rules, (c->n_rules + 1) * sizeof(*c->rules));
+	c->rules[c->n_rules++] = r;
+	return true;
+}
+
 static bool parse_line(struct akasha_server *server, struct akasha_config *c, char *line) {
 	char *cmd = line + strspn(line, " \t");
 	char *rest = cmd + strcspn(cmd, " \t");
@@ -418,6 +478,9 @@ static bool parse_line(struct akasha_server *server, struct akasha_config *c, ch
 	}
 	if (strcmp(cmd, "repeat") == 0) {
 		return sscanf(rest, "%d %d", &c->repeat_rate, &c->repeat_delay) == 2;
+	}
+	if (strcmp(cmd, "rule") == 0) {
+		return parse_rule(c, rest);
 	}
 	if (strcmp(cmd, "keyboard") == 0) {
 		return parse_keyboard(c, rest);

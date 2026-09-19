@@ -54,6 +54,13 @@ struct input_config {
 	double accel_speed;
 };
 
+/* rule app_id=GLOB title=GLOB ACTION...: for windows without a parent, at map */
+struct window_rule {
+	char *app_id, *title; /* fnmatch patterns, NULL matches anything */
+	bool floating;        /* shown like a dialog over the current buffer */
+	bool background;      /* opens behind the current buffer */
+};
+
 struct binding;
 
 /* config.h defaults, overridden by ~/.config/akasha/config */
@@ -73,6 +80,8 @@ struct akasha_config {
 	size_t n_outputs;
 	struct input_config *inputs;
 	size_t n_inputs;
+	struct window_rule *rules;
+	size_t n_rules;
 	char **autostart;
 	size_t n_autostart;
 };
@@ -269,6 +278,8 @@ struct akasha_view {
 
 	bool mapped;
 	bool is_dialog;
+	bool floating; /* window rule: a dialog of float_parent rather than a buffer */
+	struct akasha_view *float_parent;
 	bool fullscreen; /* covers its pane's whole output */
 	bool is_new;           /* opened in the background, not shown yet */
 	uint64_t created_msec; /* when it last asked to appear (initial commit, X map request) */
@@ -425,6 +436,7 @@ void view_handle_unmap(struct akasha_view *view);
 void view_handle_set_app_id(struct wl_listener *listener, void *data);
 void view_handle_set_title(struct wl_listener *listener, void *data);
 const char *view_title(struct akasha_view *view);
+bool view_rule_floats(struct akasha_view *view);
 const char *buffer_rename(struct akasha_view *view, const char *name);
 struct akasha_view *buffer_by_name(struct akasha_server *server, const char *name);
 void view_handle_set_parent(struct wl_listener *listener, void *data);

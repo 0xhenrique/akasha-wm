@@ -1,6 +1,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <fnmatch.h>
 #include <wlr/util/edges.h>
 #ifdef XWAYLAND
 #include <xcb/xcb.h>
@@ -24,7 +25,8 @@ struct wlr_surface *view_surface(struct akasha_view *view) {
 	return NULL;
 }
 
-static struct akasha_view *view_parent(struct akasha_view *view) {
+/* the parent the app set */
+static struct akasha_view *view_app_parent(struct akasha_view *view) {
 	switch (view->type) {
 	case VIEW_XDG:
 		return view->xdg_toplevel->parent ?
@@ -35,6 +37,12 @@ static struct akasha_view *view_parent(struct akasha_view *view) {
 #endif
 	}
 	return NULL;
+}
+
+/* a floating window (window rule) hangs off the buffer it opened over */
+static struct akasha_view *view_parent(struct akasha_view *view) {
+	struct akasha_view *parent = view_app_parent(view);
+	return parent ? parent : view->floating ? view->float_parent : NULL;
 }
 
 static const char *view_app_id(struct akasha_view *view) {
@@ -343,6 +351,31 @@ static void buffer_update_name(struct akasha_view *view) {
 	buffer_set_name(view, name);
 }
 
+/* Window rules matching this window, for those without a parent of their own */
+static void view_match_rules(struct akasha_view *view, bool *floating, bool *background) {
+	struct akasha_config *c = &view->server->config;
+	const char *app_id = view_app_id(view), *title = view_title(view);
+	*floating = *background = false;
+	if (view_app_parent(view)) {
+		return;
+	}
+	for (size_t i = 0; i < c->n_rules; i++) {
+		struct window_rule *r = &c->rules[i];
+		if ((!r->app_id || fnmatch(r->app_id, app_id ? app_id : "", 0) == 0) &&
+				(!r->title || fnmatch(r->title, title ? title : "", 0) == 0)) {
+			*floating |= r->floating;
+			*background |= r->background;
+		}
+	}
+}
+
+/* sized like a dialog from the start, not like a buffer */
+bool view_rule_floats(struct akasha_view *view) {
+	bool floating, background;
+	view_match_rules(view, &floating, &background);
+	return floating;
+}
+
 /* Emacsy rename-buffer */
 const char *buffer_rename(struct akasha_view *view, const char *name) {
 	if (strpbrk(name, "\t\n")) {
@@ -627,6 +660,15 @@ static bool view_becomes_dialog(struct akasha_view *view) {
 /* fresh: just mapped, rather than a dialog left behind by its parent */
 static void view_attach(struct akasha_view *view, bool fresh) {
 	struct akasha_server *server = view->server;
+	bool background = false;
+	if (fresh) {
+		view_match_rules(view, &view->floating, &background);
+	}
+	if (view->floating) {
+		/* over the current buffer, or a buffer itself if there is none */
+		struct akasha_view *current = buffer_current(server);
+		view->float_parent = current != view ? current : NULL;
+	}
 	struct akasha_view *root = view_root(view);
 	view->req_w = view->req_h = -1;
 
@@ -638,7 +680,8 @@ static void view_attach(struct akasha_view *view, bool fresh) {
 		wlr_scene_node_set_enabled(&view->scene_tree->node, true);
 		wl_list_insert(&server->dialogs, &view->link);
 		dialog_center(view);
-		alog("new dialog on buffer %s", root->name);
+		alog(view_app_parent(view) ? "new dialog on buffer %s" :
+			"new floating window on buffer %s", root->name);
 		buffer_show(root);
 	} else {
 		view->is_dialog = false;
@@ -657,7 +700,7 @@ static void view_attach(struct akasha_view *view, bool fresh) {
 		}
 		struct akasha_pane *pane = server->focused_pane;
 		if (fresh && pane && pane->view &&
-				!launch_still_waiting(server, since)) {
+				(background || !launch_still_waiting(server, since))) {
 			view->is_new = true;
 			/* right behind the current buffer, so toggle reaches it */
 			wl_list_remove(&view->link);
@@ -693,6 +736,7 @@ void view_handle_unmap(struct akasha_view *view) {
 	bool was_buffer = !view->is_dialog;
 	struct akasha_pane *pane = view->pane;
 	view->mapped = false;
+	view->float_parent = NULL;
 	view->fullscreen = false; /* view_attach puts the tree back with the others */
 	if (server->focused == view) {
 		server->focused = NULL;

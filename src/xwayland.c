@@ -61,7 +61,7 @@ static void handle_map_request(struct wl_listener *listener, void *data) {
 	struct akasha_view *view = wl_container_of(listener, view, map_request);
 	struct wlr_xwayland_surface *xs = view->xsurface;
 	view->created_msec = now_msec(); /* when it asks to appear */
-	if (xs->override_redirect || xs->parent) {
+	if (xs->override_redirect || xs->parent || view_rule_floats(view)) {
 		return;
 	}
 	struct wlr_box box = new_buffer_box(view->server);
