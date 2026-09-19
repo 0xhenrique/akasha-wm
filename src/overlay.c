@@ -99,14 +99,18 @@ static int match_score(const char *name, const char *q) {
 }
 
 static void update_matches(struct overlay *o) {
+	/* M-x: the first word names the action, the rest is its argument */
+	char word[sizeof(o->query)];
+	snprintf(word, sizeof(word), "%.*s", (int)strcspn(o->query, " "), o->query);
+	const char *q = o->commands ? word : o->query;
 	free(o->matches);
 	o->matches = calloc(o->n_names + 1, sizeof(size_t));
 	int *scores = calloc(o->n_names + 1, sizeof(int));
 	o->n_matches = 0;
 	for (size_t i = 0; i < o->n_names; i++) {
 		/* Titles match too, ranked after any name match */
-		int s = match_score(o->names[i], o->query);
-		int ts = o->titles[i][0] ? match_score(o->titles[i], o->query) : -1;
+		int s = match_score(o->names[i], q);
+		int ts = o->titles[i][0] ? match_score(o->titles[i], q) : -1;
 		if (s < 0 && ts >= 0) {
 			s = 500 + ts;
 		}
@@ -125,7 +129,7 @@ static void update_matches(struct overlay *o) {
 	}
 	free(scores);
 	/* With no query, preselect the previous buffer: tap, Enter toggles. */
-	o->selected = (!o->query[0] && o->n_matches > 1) ? 1 : 0;
+	o->selected = (!o->query[0] && o->n_matches > 1 && !o->commands) ? 1 : 0;
 }
 
 static void refresh_names(struct overlay *o) {
@@ -136,12 +140,12 @@ static void refresh_names(struct overlay *o) {
 	free(o->states);
 	o->names = NULL;
 	o->n_names = 0;
-	ipc_request(o, "list", &o->names, &o->n_names);
+	ipc_request(o, o->commands ? "actions" : "list", &o->names, &o->n_names);
 	free(o->titles);
 	o->states = calloc(o->n_names + 1, sizeof(char *));
 	o->titles = calloc(o->n_names + 1, sizeof(char *));
 	for (size_t i = 0; i < o->n_names; i++) {
-		/* name<TAB>state<TAB>title */
+		/* name<TAB>state<TAB>title, or for M-x name<TAB>keys */
 		o->states[i] = "hidden";
 		o->titles[i] = "";
 		char *tab = strchr(o->names[i], '\t');
@@ -354,7 +358,8 @@ void render(struct overlay *o) {
 	if (o->query[0]) {
 		draw_text(cr, font_prompt, o->query, color_fg, x0, y, col_w, &tw, &th);
 	} else {
-		draw_text(cr, font_prompt, o->renaming ? "(automatic name)" : "Switch to buffer…",
+		draw_text(cr, font_prompt, o->renaming ? "(automatic name)" :
+			o->commands ? "M-x" : "Switch to buffer…",
 			color_dim, x0, y, col_w, NULL, &th);
 		tw = 0;
 	}
@@ -378,7 +383,9 @@ void render(struct overlay *o) {
 	o->n_buffer_rects = 0;
 	if (o->n_matches == 0) {
 		char line[300];
-		if (o->query[0]) {
+		if (o->commands) {
+			snprintf(line, sizeof(line), "No such command");
+		} else if (o->query[0]) {
 			snprintf(line, sizeof(line), "Run: %s", o->query);
 		} else {
 			snprintf(line, sizeof(line), "No buffers. Type a command to run it.");
@@ -388,7 +395,8 @@ void render(struct overlay *o) {
 	size_t first = o->selected >= (size_t)max_rows ? o->selected - max_rows + 1 : 0;
 	for (size_t i = first; i < o->n_matches && i < first + max_rows; i++) {
 		size_t idx = o->matches[i];
-		const char *tag = strcmp(o->states[idx], "hidden") ? o->states[idx] : NULL;
+		const char *tag = o->commands ? (o->states[idx][0] ? o->states[idx] : NULL) :
+			strcmp(o->states[idx], "hidden") ? o->states[idx] : NULL;
 		draw_buffer_row(cr, o->names[idx], o->titles[idx], tag,
 			i == o->selected && o->column == 0, x0, y, col_w, buf_row_h);
 		if (o->n_buffer_rects < ROWS_MAX) {
@@ -437,6 +445,9 @@ void render(struct overlay *o) {
 		hint = o->n_shelf ?
 			"Enter switch    Tab / ↑↓ select    C-r rename    → shelf    Esc close" :
 			"Enter switch    Tab / ↑↓ select    C-r rename    Esc close";
+	}
+	if (o->commands) {
+		hint = "Enter run    type an argument after the name    Tab / ↑↓ select    Esc close";
 	}
 	if (o->message[0]) {
 		hint = o->message;
@@ -507,7 +518,7 @@ static void clock_arm(struct overlay *o, bool on) {
 	timerfd_settime(o->clock_fd, 0, &spec, NULL);
 }
 
-static void show(struct overlay *o) {
+static void show(struct overlay *o, bool commands) {
 	if (o->visible) {
 		return;
 	}
@@ -515,6 +526,7 @@ static void show(struct overlay *o) {
 	o->column = 0;
 	o->shelf_sel = 0;
 	o->renaming = false;
+	o->commands = commands;
 	o->message[0] = '\0';
 	refresh_names(o);
 	o->surface = wl_compositor_create_surface(o->compositor);
@@ -560,8 +572,23 @@ void hide(struct overlay *o) {
 	}
 }
 
+/* M-x: the selected action, with what follows the first word as its argument */
+static void run_command(struct overlay *o, size_t match) {
+	const char *arg = strchr(o->query, ' ');
+	arg = arg ? arg + strspn(arg, " ") : "";
+	char cmd[600];
+	snprintf(cmd, sizeof(cmd), "%s%s%s", o->names[o->matches[match]], *arg ? " " : "", arg);
+	hide(o);
+	wl_display_flush(o->display);
+	ipc_request(o, cmd, NULL, NULL);
+}
+
 static void switch_to(struct overlay *o, size_t match) {
 	char cmd[512];
+	if (o->commands) {
+		run_command(o, match);
+		return;
+	}
 	snprintf(cmd, sizeof(cmd), "switch %s", o->names[o->matches[match]]);
 	ipc_request(o, cmd, NULL, NULL);
 	hide(o);
@@ -588,6 +615,9 @@ static void activate(struct overlay *o) {
 		hide(o);
 	} else if (o->n_matches > 0) {
 		switch_to(o, o->selected);
+	} else if (o->commands) {
+		snprintf(o->message, sizeof(o->message), "No such command");
+		render(o);
 	} else if (o->query[0]) {
 		char cmd[512];
 		snprintf(cmd, sizeof(cmd), "spawn %s", o->query);
@@ -633,7 +663,7 @@ static void handle_key(struct overlay *o, uint32_t keycode) {
 		hide(o);
 		return;
 	}
-	if (ctrl && sym == XKB_KEY_r && !o->renaming && !shelf && o->n_matches) {
+	if (ctrl && sym == XKB_KEY_r && !o->renaming && !o->commands && !shelf && o->n_matches) {
 		o->renaming = true;
 		snprintf(o->rename_target, sizeof(o->rename_target), "%s",
 			o->names[o->matches[o->selected]]);
@@ -649,7 +679,7 @@ static void handle_key(struct overlay *o, uint32_t keycode) {
 		*sel = n ? (*sel + n - 1) % n : 0;
 	} else if (sym == XKB_KEY_Down || sym == XKB_KEY_Tab || (ctrl && sym == XKB_KEY_n)) {
 		*sel = n ? (*sel + 1) % n : 0;
-	} else if (sym == XKB_KEY_Right && o->n_shelf > 0 && !o->renaming) {
+	} else if (sym == XKB_KEY_Right && o->n_shelf > 0 && !o->renaming && !o->commands) {
 		o->column = 1;
 	} else if (sym == XKB_KEY_Left) {
 		o->column = 0;
@@ -956,13 +986,18 @@ static const struct wl_registry_listener registry_listener = {
 /* Event stream */
 
 static void handle_event_line(struct overlay *o, const char *line) {
-	if (strcmp(line, "overlay") == 0) {
-		if (o->visible) {
+	/* "overlay" toggles; "overlay<TAB>commands" opens M-x, or switches to it */
+	if (strncmp(line, "overlay", 7) == 0 && (line[7] == '\0' || line[7] == '\t')) {
+		bool commands = strcmp(line + 7, "\tcommands") == 0;
+		if (o->visible && o->commands == commands) {
 			hide(o);
 		} else {
-			show(o);
+			hide(o);
+			show(o, commands);
 		}
-	} else if (o->visible) {
+		return;
+	}
+	if (o->visible) {
 		size_t keep = o->selected;
 		refresh_names(o);
 		if (o->query[0] && keep < o->n_matches) {

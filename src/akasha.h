@@ -385,6 +385,9 @@ void quit(struct akasha_server *server, const Arg *arg);
 void overlay_toggle(struct akasha_server *server, const Arg *arg);
 void reload(struct akasha_server *server, const Arg *arg);
 const struct action *action_find(const char *name);
+const struct action *action_list(size_t *n);
+void action_keys(struct akasha_server *server,
+	void (*func)(struct akasha_server *, const Arg *), char *buf, size_t size);
 
 /* pane.c */
 void split_right(struct akasha_server *server, const Arg *arg);

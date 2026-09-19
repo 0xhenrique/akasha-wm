@@ -1,6 +1,7 @@
 #define _GNU_SOURCE
 #include <errno.h>
 #include <signal.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/syscall.h>
@@ -236,6 +237,66 @@ static const struct action actions[] = {
 	{ "power", output_power },
 };
 
+const struct action *action_list(size_t *n) {
+	*n = LENGTH(actions);
+	return actions;
+}
+
+static uint32_t binding_mods(struct akasha_server *server, uint32_t mods) {
+	return (mods & MOD) ? (mods & ~MOD) | server->modkey : mods;
+}
+
+/* "Super+Shift+X" */
+static size_t combo_describe(uint32_t mods, xkb_keysym_t sym, char *buf, size_t size) {
+	static const struct { uint32_t mod; const char *name; } names[] = {
+		{ WLR_MODIFIER_LOGO, "Super" }, { WLR_MODIFIER_CTRL, "Ctrl" },
+		{ WLR_MODIFIER_ALT, "Alt" }, { WLR_MODIFIER_SHIFT, "Shift" },
+	};
+	size_t len = 0;
+	buf[0] = '\0';
+	for (size_t i = 0; i < LENGTH(names); i++) {
+		if (mods & names[i].mod && len < size) {
+			len += snprintf(buf + len, size - len, "%s+", names[i].name);
+		}
+	}
+	if (len < size) {
+		char sym_name[64];
+		xkb_keysym_get_name(sym, sym_name, sizeof(sym_name));
+		len += snprintf(buf + len, size - len, "%s", sym_name);
+	}
+	return len < size ? len : size - 1;
+}
+
+/* The keys that run func, comma separated ("" if none); later bindings hide earlier ones */
+void action_keys(struct akasha_server *server,
+		void (*func)(struct akasha_server *, const Arg *), char *buf, size_t size) {
+	struct akasha_config *c = &server->config;
+	size_t len = 0;
+	buf[0] = '\0';
+	for (size_t i = 0; i < c->n_bindings; i++) {
+		struct binding *b = &c->bindings[i];
+		if (b->func != func) {
+			continue;
+		}
+		bool hidden = false;
+		for (size_t j = i + 1; j < c->n_bindings && !hidden; j++) {
+			hidden = c->bindings[j].keysym == b->keysym &&
+				binding_mods(server, c->bindings[j].mods) == binding_mods(server, b->mods);
+		}
+		if (hidden || len + 2 >= size) {
+			continue;
+		}
+		if (len > 0) {
+			len += snprintf(buf + len, size - len, ", ");
+			if (len >= size) {
+				buf[size - 1] = '\0';
+				break;
+			}
+		}
+		len += combo_describe(binding_mods(server, b->mods), b->keysym, buf + len, size - len);
+	}
+}
+
 const struct action *action_find(const char *name) {
 	for (size_t i = 0; i < LENGTH(actions); i++) {
 		if (strcmp(actions[i].name, name) == 0) {
@@ -262,7 +323,8 @@ void reload(struct akasha_server *server, const Arg *arg) {
 	alog("configuration reloaded");
 }
 
+/* arg "commands": M-x, run an action by name */
 void overlay_toggle(struct akasha_server *server, const Arg *arg) {
-	const char *f[] = { "overlay" };
-	ipc_event(server, f, 1);
+	const char *f[] = { "overlay", arg && arg->s ? arg->s : NULL };
+	ipc_event(server, f, f[1] ? 2 : 1);
 }

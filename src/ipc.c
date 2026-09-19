@@ -146,6 +146,19 @@ static void handle_command(struct ipc_client *client, char *line) {
 		reply_ok(client);
 		return;
 	}
+	if (strcmp(line, "actions") == 0) {
+		/* name<TAB>keys, for M-x */
+		size_t n;
+		const struct action *list = action_list(&n);
+		for (size_t i = 0; i < n; i++) {
+			char keys[512];
+			action_keys(server, list[i].func, keys, sizeof(keys));
+			const char *f[] = { list[i].name, keys };
+			client_send(client, f, 2);
+		}
+		reply_ok(client);
+		return;
+	}
 	if (strcmp(line, "switch") == 0) {
 		struct akasha_view *view = arg ? buffer_by_name(server, arg) : NULL;
 		if (!view) {
