@@ -66,24 +66,130 @@ static bool handle_builtin_binding(struct akasha_server *server,
 	return false;
 }
 
+static bool is_modifier_sym(xkb_keysym_t sym) {
+	return (sym >= XKB_KEY_Shift_L && sym <= XKB_KEY_Hyper_R) ||
+		(sym >= XKB_KEY_ISO_Lock && sym <= XKB_KEY_ISO_Level5_Lock) ||
+		sym == XKB_KEY_Mode_switch || sym == XKB_KEY_Num_Lock;
+}
+
+static bool combo_matches(struct akasha_server *server, const struct key_combo *want,
+		const struct key_combo *got) {
+	uint32_t mods = want->mods & MOD ? (want->mods & ~MOD) | server->modkey : want->mods;
+	/* with Shift, compare uppercased */
+	xkb_keysym_t sym = got->mods & WLR_MODIFIER_SHIFT ? xkb_keysym_to_upper(got->sym) : got->sym;
+	return mods == got->mods && want->sym == sym;
+}
+
+static bool binding_starts_with(struct akasha_server *server, const struct binding *b,
+		const struct key_combo *keys, size_t n) {
+	if (b->n_keys < n) {
+		return false;
+	}
+	for (size_t i = 0; i < n; i++) {
+		if (!combo_matches(server, &b->keys[i], &keys[i])) {
+			return false;
+		}
+	}
+	return true;
+}
+
+static void chord_end(struct akasha_server *server) {
+	if (server->n_chord > 0) {
+		server->n_chord = 0;
+		const char *f[] = { "chord-end" };
+		ipc_event(server, f, 1);
+	}
+}
+
+/* For the overlay's hint: the keys typed so far, then each key that can follow and what it does */
+static void chord_announce(struct akasha_server *server) {
+	struct akasha_config *c = &server->config;
+	size_t n = server->n_chord;
+	const char *f[2 + 2 * 48];
+	char texts[2 + 2 * 48][96];
+	size_t nf = 0;
+	f[nf++] = "chord";
+	char prefix[256] = "";
+	for (size_t i = 0, len = 0; i < n && len < sizeof(prefix); i++) {
+		len += combo_describe(server, server->chord[i].mods, server->chord[i].sym, prefix + len,
+			sizeof(prefix) - len, i > 0);
+	}
+	f[nf++] = prefix;
+	/* last binding first, as they're matched; one entry per next key */
+	for (size_t i = c->n_bindings; i-- > 0 && nf + 2 <= LENGTH(f);) {
+		struct binding *b = &c->bindings[i];
+		if (b->n_keys <= n || !binding_starts_with(server, b, server->chord, n)) {
+			continue;
+		}
+		bool seen = false;
+		for (size_t j = i + 1; j < c->n_bindings && !seen; j++) {
+			struct binding *later = &c->bindings[j];
+			seen = later->n_keys > n && binding_starts_with(server, later, server->chord, n) &&
+				later->keys[n].sym == b->keys[n].sym &&
+				later->keys[n].mods == b->keys[n].mods;
+		}
+		if (seen || (b->n_keys == n + 1 && !b->func)) {
+			continue;
+		}
+		combo_describe(server, b->keys[n].mods, b->keys[n].sym, texts[nf], sizeof(texts[nf]), false);
+		f[nf] = texts[nf];
+		nf++;
+		if (b->n_keys > n + 1) {
+			snprintf(texts[nf], sizeof(texts[nf]), "+prefix");
+		} else {
+			const char *name = action_name(b->func);
+			snprintf(texts[nf], sizeof(texts[nf]), "%s%s%s", name ? name : "?",
+				b->arg.s ? " " : "", b->arg.s ? b->arg.s : "");
+		}
+		f[nf] = texts[nf];
+		nf++;
+	}
+	ipc_event(server, f, nf);
+}
+
+/*
+ * One key towards a binding. The later of the bindings it completes or starts
+ * wins (like single keys). A sequence that leads nowhere is dropped, keys and
+ * all, like Emacs' "C-x z is undefined".
+ */
 static bool handle_binding(struct akasha_server *server,
 		uint32_t mods, xkb_keysym_t sym) {
 	struct akasha_config *c = &server->config;
-	/* the last matching binding wins; one without an action (unbind) means none */
+	if (server->n_chord > 0 && is_modifier_sym(sym)) {
+		return false;
+	}
+	struct key_combo keys[CHORD_MAX];
+	size_t n = server->n_chord;
+	memcpy(keys, server->chord, n * sizeof(*keys));
+	keys[n++] = (struct key_combo){ mods, sym };
 	for (size_t i = c->n_bindings; i-- > 0;) {
-		uint32_t want = c->bindings[i].mods;
-		if (want & MOD) {
-			want = (want & ~MOD) | server->modkey;
+		struct binding *b = &c->bindings[i];
+		if (!binding_starts_with(server, b, keys, n)) {
+			continue;
 		}
-		/* with Shift, compare uppercased */
-		xkb_keysym_t got = (mods & WLR_MODIFIER_SHIFT) ? xkb_keysym_to_upper(sym) : sym;
-		if (want == mods && c->bindings[i].keysym == got) {
-			if (!c->bindings[i].func) {
-				return false;
+		if (b->n_keys > n) {
+			/* a prefix: wait for the next key */
+			if (n < CHORD_MAX) {
+				server->chord[server->n_chord++] = keys[n - 1];
+				chord_announce(server);
 			}
-			c->bindings[i].func(server, &c->bindings[i].arg);
 			return true;
 		}
+		chord_end(server);
+		if (!b->func) {
+			return n > 1; /* unbound: a single key goes to the client */
+		}
+		b->func(server, &b->arg);
+		return true;
+	}
+	if (n > 1) {
+		char seq[256] = "";
+		for (size_t i = 0, len = 0; i < n && len < sizeof(seq); i++) {
+			len += combo_describe(server, keys[i].mods, keys[i].sym, seq + len, sizeof(seq) - len, i > 0);
+		}
+		alog("%s is undefined", seq);
+		chord_end(server);
+		return true;
 	}
 	return false;
 }
@@ -169,11 +275,18 @@ static void keyboard_handle_key(struct wl_listener *listener, void *data) {
 		server->mod_tap_armed = is_mod && (mods & ~server->modkey) == 0;
 	} else if (is_mod && server->mod_tap_armed) {
 		server->mod_tap_armed = false;
-		overlay_toggle(server, NULL);
+		if (server->n_chord > 0) {
+			chord_end(server); /* tapping the modifier gives up on a sequence */
+		} else {
+			overlay_toggle(server, NULL);
+		}
 	}
 
 	bool handled = false;
 	if (pressed) {
+		if (server->locked) {
+			chord_end(server);
+		}
 		/* before running it, in case the binding moves keyboard focus */
 		key_swallow(server, event->keycode);
 		for (int i = 0; i < nsyms && !handled; i++) {

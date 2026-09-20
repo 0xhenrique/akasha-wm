@@ -61,6 +61,14 @@ struct window_rule {
 	bool background;      /* opens behind the current buffer */
 };
 
+/* Emacs-style key sequences: MOD+x 2 */
+#define CHORD_MAX 4
+
+struct key_combo {
+	uint32_t mods; /* may hold MOD */
+	xkb_keysym_t sym;
+};
+
 struct binding;
 
 /* config.h defaults, overridden by ~/.config/akasha/config */
@@ -213,6 +221,8 @@ struct akasha_server {
 	bool mod_tap_armed;
 	uint32_t swallowed[8]; /* keycodes whose press ran a binding, until released */
 	size_t n_swallowed;
+	struct key_combo chord[CHORD_MAX]; /* keys of a sequence typed so far */
+	size_t n_chord;
 	bool shutting_down;
 };
 
@@ -330,8 +340,8 @@ struct keybinding {
 };
 
 struct binding {
-	uint32_t mods;
-	xkb_keysym_t keysym;
+	struct key_combo keys[CHORD_MAX];
+	size_t n_keys;
 	void (*func)(struct akasha_server *server, const Arg *arg);
 	Arg arg;
 	char *owned; /* arg string from the config file */
@@ -349,6 +359,7 @@ extern const int repeat_rate;
 extern const int repeat_delay;
 extern const struct keybinding keys[];
 extern const size_t keys_len;
+extern const char *const chords[];
 
 /* main.c */
 void alog(const char *fmt, ...);
@@ -386,6 +397,9 @@ void overlay_toggle(struct akasha_server *server, const Arg *arg);
 void reload(struct akasha_server *server, const Arg *arg);
 const struct action *action_find(const char *name);
 const struct action *action_list(size_t *n);
+const char *action_name(void (*func)(struct akasha_server *, const Arg *));
+size_t combo_describe(struct akasha_server *server, uint32_t mods, xkb_keysym_t sym,
+	char *buf, size_t size, bool space_before);
 void action_keys(struct akasha_server *server,
 	void (*func)(struct akasha_server *, const Arg *), char *buf, size_t size);
 
@@ -470,6 +484,8 @@ void layer_init(struct akasha_server *server);
 void layer_finish(struct akasha_server *server);
 void layers_arrange(struct akasha_server *server);
 void layers_output_gone(struct akasha_server *server, struct wlr_output *wo);
+void layers_list(struct akasha_server *server,
+	void (*each)(void *data, const char *const *fields, size_t n), void *data);
 
 /* session.c */
 void session_init(struct akasha_server *server);

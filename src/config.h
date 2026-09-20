@@ -43,3 +43,16 @@ const struct keybinding keys[] = {
 	{ MOD,                      XKB_KEY_k,       focus_up,         { 0 } },
 	{ MOD,                      XKB_KEY_l,       focus_right,      { 0 } },
 };
+
+/* Emacs-style key sequences, in config file syntax; MOD+x is like C-x */
+const char *const chords[] = {
+	"bind MOD+x 2 split-below",
+	"bind MOD+x 3 split-right",
+	"bind MOD+x 0 pane-close",
+	"bind MOD+x 1 pane-only",
+	"bind MOD+x o pane-next",
+	"bind MOD+x b overlay",
+	"bind MOD+x k kill",
+	"bind MOD+x Shift+k kill!",
+	NULL,
+};

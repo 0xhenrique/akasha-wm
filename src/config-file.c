@@ -51,7 +51,8 @@ static void config_defaults(struct akasha_config *c) {
 	c->repeat_delay = repeat_delay;
 	c->bindings = calloc(keys_len, sizeof(struct binding));
 	for (size_t i = 0; i < keys_len; i++) {
-		c->bindings[i] = (struct binding){ keys[i].mods, keys[i].keysym, keys[i].func, keys[i].arg, NULL };
+		c->bindings[i] = (struct binding){ .keys = { { keys[i].mods, keys[i].keysym } },
+			.n_keys = 1, .func = keys[i].func, .arg = keys[i].arg };
 	}
 	c->n_bindings = keys_len;
 	for (size_t i = 0; autostart[i]; i++) {
@@ -127,10 +128,11 @@ static bool parse_color(const char *s, float out[4]) {
  * it spells the modifier differently (Super+x over the default MOD+x). With no
  * action (unbind), the key is left to the client.
  */
-static void bind_set(struct akasha_config *c, uint32_t mods, xkb_keysym_t sym,
+static void bind_set(struct akasha_config *c, const struct key_combo *keys, size_t n_keys,
 		const struct action *action, const char *arg) {
 	for (size_t i = 0; i < c->n_bindings; i++) {
-		if (c->bindings[i].mods == mods && c->bindings[i].keysym == sym) {
+		if (c->bindings[i].n_keys == n_keys &&
+				memcmp(c->bindings[i].keys, keys, n_keys * sizeof(*keys)) == 0) {
 			binding_free(&c->bindings[i]);
 			memmove(&c->bindings[i], &c->bindings[i + 1],
 				(c->n_bindings - i - 1) * sizeof(struct binding));
@@ -140,13 +142,10 @@ static void bind_set(struct akasha_config *c, uint32_t mods, xkb_keysym_t sym,
 	}
 	c->bindings = realloc(c->bindings, (c->n_bindings + 1) * sizeof(struct binding));
 	struct binding *b = &c->bindings[c->n_bindings++];
-	*b = (struct binding){ mods, sym, action ? action->func : NULL, { 0 },
-		arg ? strdup(arg) : NULL };
+	*b = (struct binding){ .n_keys = n_keys, .func = action ? action->func : NULL,
+		.owned = arg ? strdup(arg) : NULL };
+	memcpy(b->keys, keys, n_keys * sizeof(*keys));
 	b->arg.s = b->owned;
-}
-
-static void bind_remove(struct akasha_config *c, uint32_t mods, xkb_keysym_t sym) {
-	bind_set(c, mods, sym, NULL, NULL);
 }
 
 static struct output_config *output_config_get(struct akasha_config *c, const char *name) {
@@ -405,30 +404,37 @@ static bool parse_line(struct akasha_server *server, struct akasha_config *c, ch
 		return true;
 	}
 	if (strcmp(cmd, "bind") == 0 || strcmp(cmd, "unbind") == 0) {
-		char *combo = rest, *action_name = rest + strcspn(rest, " \t");
-		if (*action_name) {
-			*action_name++ = '\0';
-			action_name += strspn(action_name, " \t");
-		}
-		uint32_t mods;
-		xkb_keysym_t sym;
-		if (!parse_combo(combo, &mods, &sym)) {
-			return false;
+		/* bind KEY [KEY...] ACTION [ARG]: the keys end at the first action name */
+		struct key_combo keys[CHORD_MAX];
+		size_t n_keys = 0;
+		const struct action *action = NULL;
+		char *word = rest, *arg = NULL;
+		while (*word) {
+			char *end = word + strcspn(word, " \t");
+			char *next = *end ? end + 1 + strspn(end + 1, " \t") : end;
+			*end = '\0';
+			if (strcmp(cmd, "bind") == 0 && n_keys > 0 && (action = action_find(word))) {
+				arg = next;
+				break;
+			}
+			if (n_keys == CHORD_MAX ||
+					!parse_combo(word, &keys[n_keys].mods, &keys[n_keys].sym)) {
+				return false;
+			}
+			n_keys++;
+			word = next;
 		}
 		if (strcmp(cmd, "unbind") == 0) {
-			bind_remove(c, mods, sym);
+			if (n_keys == 0) {
+				return false;
+			}
+			bind_set(c, keys, n_keys, NULL, NULL);
 			return true;
 		}
-		char *arg = action_name + strcspn(action_name, " \t");
-		if (*arg) {
-			*arg++ = '\0';
-			arg += strspn(arg, " \t");
-		}
-		const struct action *action = action_find(action_name);
-		if (!action || (strcmp(action_name, "spawn") == 0 && !*arg)) {
+		if (!action || (action->func == spawn && !*arg)) {
 			return false;
 		}
-		bind_set(c, mods, sym, action, *arg ? arg : NULL);
+		bind_set(c, keys, n_keys, action, *arg ? arg : NULL);
 		return true;
 	}
 	if (strcmp(cmd, "autostart") == 0 && *rest) {
@@ -522,6 +528,13 @@ static void strip_comment(char *line) {
 void config_load(struct akasha_server *server) {
 	struct akasha_config c = { 0 };
 	config_defaults(&c);
+	for (size_t i = 0; chords[i]; i++) {
+		char *line = strdup(chords[i]);
+		if (!parse_line(server, &c, line)) {
+			alog("config.h: cannot parse: %s", chords[i]);
+		}
+		free(line);
+	}
 	char path[4096];
 	FILE *f = config_open(path, sizeof(path));
 	if (f) {

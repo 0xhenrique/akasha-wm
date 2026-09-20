@@ -56,7 +56,7 @@ test_env = {
 	'HAVE_XWAYLAND': have_xwayland.to_string(),
 }
 runner = find_program('run.sh')
-foreach t : ['ipc', 'buffers', 'xwayland', 'panes', 'overlay', 'dnd', 'shelf', 'lock', 'outputs', 'supervise', 'xwayland-eager', 'constraints', 'names', 'decorations', 'lockdrag', 'popups', 'input', 'power', 'layers', 'fullscreen', 'launch', 'suspended', 'idle', 'unplug', 'reparent', 'dialogs', 'config', 'release', 'shelfhang', 'kill', 'cursor', 'layerpopups', 'rules', 'mx']
+foreach t : ['ipc', 'buffers', 'xwayland', 'panes', 'overlay', 'dnd', 'shelf', 'lock', 'outputs', 'supervise', 'xwayland-eager', 'constraints', 'names', 'decorations', 'lockdrag', 'popups', 'input', 'power', 'layers', 'fullscreen', 'launch', 'suspended', 'idle', 'unplug', 'reparent', 'dialogs', 'config', 'release', 'shelfhang', 'kill', 'cursor', 'layerpopups', 'rules', 'mx', 'chords']
 	test(t, runner,
 		args: [t] + ({'outputs': ['3'], 'power': ['2']}.get(t, [])),
 		env: test_env,

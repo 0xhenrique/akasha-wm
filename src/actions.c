@@ -242,29 +242,54 @@ const struct action *action_list(size_t *n) {
 	return actions;
 }
 
-static uint32_t binding_mods(struct akasha_server *server, uint32_t mods) {
-	return (mods & MOD) ? (mods & ~MOD) | server->modkey : mods;
+const char *action_name(void (*func)(struct akasha_server *, const Arg *)) {
+	for (size_t i = 0; i < LENGTH(actions); i++) {
+		if (actions[i].func == func) {
+			return actions[i].name;
+		}
+	}
+	return NULL;
 }
 
-/* "Super+Shift+X" */
-static size_t combo_describe(uint32_t mods, xkb_keysym_t sym, char *buf, size_t size) {
+/* "Super+Shift+X", after a space if space_before; MOD as the modifier key in use */
+size_t combo_describe(struct akasha_server *server, uint32_t mods, xkb_keysym_t sym,
+		char *buf, size_t size, bool space_before) {
 	static const struct { uint32_t mod; const char *name; } names[] = {
 		{ WLR_MODIFIER_LOGO, "Super" }, { WLR_MODIFIER_CTRL, "Ctrl" },
 		{ WLR_MODIFIER_ALT, "Alt" }, { WLR_MODIFIER_SHIFT, "Shift" },
 	};
-	size_t len = 0;
-	buf[0] = '\0';
+	if (mods & MOD) {
+		mods = (mods & ~MOD) | server->modkey;
+	}
+	char sym_name[64];
+	xkb_keysym_get_name(sym, sym_name, sizeof(sym_name));
+	char out[160];
+	size_t len = snprintf(out, sizeof(out), "%s", space_before ? " " : "");
 	for (size_t i = 0; i < LENGTH(names); i++) {
-		if (mods & names[i].mod && len < size) {
-			len += snprintf(buf + len, size - len, "%s+", names[i].name);
+		if (mods & names[i].mod) {
+			len += snprintf(out + len, sizeof(out) - len, "%s+", names[i].name);
 		}
 	}
-	if (len < size) {
-		char sym_name[64];
-		xkb_keysym_get_name(sym, sym_name, sizeof(sym_name));
-		len += snprintf(buf + len, size - len, "%s", sym_name);
+	snprintf(out + len, sizeof(out) - len, "%s", sym_name);
+	if (size == 0) {
+		return 0;
 	}
-	return len < size ? len : size - 1;
+	snprintf(buf, size, "%s", out);
+	return strlen(buf);
+}
+
+static bool same_keys(struct akasha_server *server, const struct binding *a, const struct binding *b) {
+	if (a->n_keys != b->n_keys) {
+		return false;
+	}
+	for (size_t i = 0; i < a->n_keys; i++) {
+		uint32_t am = a->keys[i].mods & MOD ? (a->keys[i].mods & ~MOD) | server->modkey : a->keys[i].mods;
+		uint32_t bm = b->keys[i].mods & MOD ? (b->keys[i].mods & ~MOD) | server->modkey : b->keys[i].mods;
+		if (am != bm || a->keys[i].sym != b->keys[i].sym) {
+			return false;
+		}
+	}
+	return true;
 }
 
 /* The keys that run func, comma separated ("" if none); later bindings hide earlier ones */
@@ -280,20 +305,21 @@ void action_keys(struct akasha_server *server,
 		}
 		bool hidden = false;
 		for (size_t j = i + 1; j < c->n_bindings && !hidden; j++) {
-			hidden = c->bindings[j].keysym == b->keysym &&
-				binding_mods(server, c->bindings[j].mods) == binding_mods(server, b->mods);
+			hidden = same_keys(server, &c->bindings[j], b);
 		}
-		if (hidden || len + 2 >= size) {
+		if (hidden) {
 			continue;
 		}
-		if (len > 0) {
-			len += snprintf(buf + len, size - len, ", ");
-			if (len >= size) {
-				buf[size - 1] = '\0';
-				break;
-			}
+		char seq[256];
+		size_t slen = 0;
+		for (size_t k = 0; k < b->n_keys; k++) {
+			slen += combo_describe(server, b->keys[k].mods, b->keys[k].sym,
+				seq + slen, sizeof(seq) - slen, k > 0);
 		}
-		len += combo_describe(binding_mods(server, b->mods), b->keysym, buf + len, size - len);
+		if (len + slen + 3 >= size) {
+			break;
+		}
+		len += snprintf(buf + len, size - len, "%s%s", len ? ", " : "", seq);
 	}
 }
 

@@ -109,6 +109,10 @@ static bool client_send(struct ipc_client *client, const char *const *fields, si
 	return client_queue(client, line, len);
 }
 
+static void send_fields(void *client, const char *const *fields, size_t n) {
+	client_send(client, fields, n);
+}
+
 static bool reply_ok(struct ipc_client *client) {
 	const char *f[] = { "ok" };
 	return client_send(client, f, 1);
@@ -156,6 +160,11 @@ static void handle_command(struct ipc_client *client, char *line) {
 			const char *f[] = { list[i].name, keys };
 			client_send(client, f, 2);
 		}
+		reply_ok(client);
+		return;
+	}
+	if (strcmp(line, "layers") == 0) {
+		layers_list(server, send_fields, client);
 		reply_ok(client);
 		return;
 	}

@@ -242,3 +242,17 @@ void layers_output_gone(struct akasha_server *server, struct wlr_output *wo) {
 		}
 	}
 }
+
+/* For tests and scripts: each layer surface as namespace, layer, output, mapped|unmapped */
+void layers_list(struct akasha_server *server,
+		void (*each)(void *data, const char *const *fields, size_t n), void *data) {
+	static const char *const names[] = { "background", "bottom", "top", "overlay" };
+	struct akasha_layer *l;
+	wl_list_for_each(l, &server->layers, link) {
+		struct wlr_layer_surface_v1 *ls = l->layer_surface;
+		const char *f[] = { ls->namespace ? ls->namespace : "",
+			l->layer < LENGTH(names) ? names[l->layer] : "?",
+			ls->output ? ls->output->name : "", l->mapped ? "mapped" : "unmapped" };
+		each(data, f, LENGTH(f));
+	}
+}
