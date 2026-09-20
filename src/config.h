@@ -38,6 +38,8 @@ const struct keybinding keys[] = {
 	{ MOD,                      XKB_KEY_s,       pane_swap,        { 0 } },
 	{ MOD,                      XKB_KEY_bracketright, pane_grow,   { 0 } },
 	{ MOD,                      XKB_KEY_bracketleft,  pane_shrink, { 0 } },
+	{ MOD,                      XKB_KEY_z,       layout_undo,      { 0 } },
+	{ MOD | WLR_MODIFIER_SHIFT, XKB_KEY_Z,       layout_redo,      { 0 } },
 	{ MOD,                      XKB_KEY_h,       focus_left,       { 0 } },
 	{ MOD,                      XKB_KEY_j,       focus_down,       { 0 } },
 	{ MOD,                      XKB_KEY_k,       focus_up,         { 0 } },

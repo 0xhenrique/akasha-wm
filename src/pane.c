@@ -106,6 +106,9 @@ struct akasha_pane *pane_at(struct akasha_server *server, double lx, double ly) 
 	return NULL;
 }
 
+static void layout_history_clear(struct akasha_output *output);
+static void layout_record(struct akasha_server *server, bool resize);
+
 /* most recently used buffer that no pane shows */
 struct akasha_view *buffer_first_hidden(struct akasha_server *server) {
 	struct akasha_view *view;
@@ -177,6 +180,15 @@ void pane_forget_view(struct akasha_server *server, struct akasha_view *view) {
 	wl_list_for_each(saved, &server->saved_layouts, link) {
 		pane_forget(saved->root, view);
 	}
+	struct akasha_output *output;
+	wl_list_for_each(output, &server->outputs, link) {
+		for (size_t i = 0; i < output->n_undo; i++) {
+			pane_forget(output->undo[i]->root, view);
+		}
+		for (size_t i = 0; i < output->n_redo; i++) {
+			pane_forget(output->redo[i]->root, view);
+		}
+	}
 }
 
 void pane_saved_finish(struct akasha_server *server) {
@@ -224,6 +236,7 @@ void pane_output_add(struct akasha_output *output) {
 void pane_output_remove(struct akasha_output *output) {
 	struct akasha_server *server = output->server;
 	bool had_focus = server->focused_pane && server->focused_pane->output == output;
+	layout_history_clear(output);
 	if (server->shutting_down) {
 		pane_hide_all(output->root);
 		pane_free(output->root);
@@ -255,6 +268,129 @@ void pane_output_remove(struct akasha_output *output) {
 	}
 }
 
+
+/*
+ * layout-undo / layout-redo, like Emacs' winner-mode: each output keeps the
+ * pane trees it had before its last changes (splits, closes, swaps, resizes),
+ * with the buffers they showed.
+ */
+
+/* A copy of a tree, from the live one (buffers in view) or a saved one (in saved_view) */
+static struct akasha_pane *pane_clone(const struct akasha_pane *src, struct akasha_pane *parent,
+		bool live, const struct akasha_pane *focus, struct akasha_pane **focus_out) {
+	struct akasha_pane *pane = pane_new(NULL, parent);
+	pane->split = src->split;
+	pane->ratio = src->ratio;
+	pane->box = src->box;
+	if (src->split == SPLIT_NONE) {
+		pane->saved_view = live ? src->view : src->saved_view;
+	} else {
+		pane->first = pane_clone(src->first, pane, live, focus, focus_out);
+		pane->second = pane_clone(src->second, pane, live, focus, focus_out);
+	}
+	if (src == focus) {
+		*focus_out = pane;
+	}
+	return pane;
+}
+
+static struct layout *layout_take(struct akasha_output *output) {
+	struct layout *layout = calloc(1, sizeof(*layout));
+	struct akasha_pane *focus = output->server->focused_pane;
+	layout->root = pane_clone(output->root, NULL, true,
+		focus && focus->output == output ? focus : NULL, &layout->focused);
+	return layout;
+}
+
+static void layout_free(struct layout *layout) {
+	if (layout) {
+		pane_free(layout->root);
+		free(layout);
+	}
+}
+
+static void layout_push(struct layout **stack, size_t *n, struct layout *layout) {
+	if (*n == LAYOUT_HISTORY) {
+		layout_free(stack[0]);
+		memmove(stack, stack + 1, (LAYOUT_HISTORY - 1) * sizeof(*stack));
+		(*n)--;
+	}
+	stack[(*n)++] = layout;
+}
+
+static void layout_history_clear(struct akasha_output *output) {
+	while (output->n_undo > 0) {
+		layout_free(output->undo[--output->n_undo]);
+	}
+	while (output->n_redo > 0) {
+		layout_free(output->redo[--output->n_redo]);
+	}
+}
+
+/* Before a change to the focused output's panes; a run of resizes counts once */
+static void layout_record(struct akasha_server *server, bool resize) {
+	struct akasha_pane *pane = server->focused_pane;
+	if (!pane || (resize && server->resizing)) {
+		return;
+	}
+	server->resizing = resize;
+	struct akasha_output *output = pane->output;
+	layout_push(output->undo, &output->n_undo, layout_take(output));
+	while (output->n_redo > 0) {
+		layout_free(output->redo[--output->n_redo]);
+	}
+}
+
+static void pane_fill_empty(struct akasha_server *server, struct akasha_pane *pane) {
+	if (pane->split != SPLIT_NONE) {
+		pane_fill_empty(server, pane->first);
+		pane_fill_empty(server, pane->second);
+	} else if (!pane->view) {
+		pane_set_view(pane, buffer_first_hidden(server));
+	}
+}
+
+/* The output gets a copy of the layout: buffers since closed or shown on
+ * another output are replaced by hidden ones */
+static void layout_apply(struct akasha_output *output, const struct layout *layout) {
+	struct akasha_server *server = output->server;
+	pane_hide_all(output->root);
+	pane_free(output->root);
+	struct akasha_pane *focus = NULL;
+	output->root = pane_clone(layout->root, NULL, false, layout->focused, &focus);
+	pane_restore_views(output->root, output);
+	pane_fill_empty(server, output->root);
+	server->focused_pane = focus ? focus : pane_first_leaf(output->root);
+	server->resizing = false;
+	refocus(server);
+}
+
+static void layout_step(struct akasha_server *server, bool undo) {
+	struct akasha_pane *pane = server->focused_pane;
+	if (!pane) {
+		return;
+	}
+	struct akasha_output *output = pane->output;
+	struct layout **from = undo ? output->undo : output->redo;
+	size_t *n_from = undo ? &output->n_undo : &output->n_redo;
+	if (*n_from == 0) {
+		alog("no further layout %s", undo ? "undo" : "redo");
+		return;
+	}
+	layout_push(undo ? output->redo : output->undo, undo ? &output->n_redo : &output->n_undo,
+		layout_take(output));
+	struct layout *layout = from[--*n_from];
+	layout_apply(output, layout);
+	layout_free(layout);
+}
+
+void layout_undo(struct akasha_server *server, const Arg *arg) {
+	layout_step(server, true);
+}
+
+void layout_redo(struct akasha_server *server, const Arg *arg) {
+	layout_step(server, false);
+}
 static void pane_focus(struct akasha_server *server, struct akasha_pane *pane) {
 	if (!pane) {
 		return;
@@ -272,6 +408,7 @@ static void pane_split(struct akasha_server *server, const Arg *arg) {
 	if (!pane) {
 		return;
 	}
+	layout_record(server, false);
 	struct akasha_view *view = pane->view;
 	pane_set_view(pane, NULL);
 	pane->split = arg && arg->i ? SPLIT_VERTICAL : SPLIT_HORIZONTAL;
@@ -297,6 +434,7 @@ void pane_close(struct akasha_server *server, const Arg *arg) {
 	if (!pane || !pane->parent) {
 		return;
 	}
+	layout_record(server, false);
 	struct akasha_pane *parent = pane->parent;
 	struct akasha_pane *sibling = parent->first == pane ? parent->second : parent->first;
 	pane_set_view(pane, NULL);
@@ -325,6 +463,7 @@ void pane_only(struct akasha_server *server, const Arg *arg) {
 	if (!pane || !pane->parent) {
 		return;
 	}
+	layout_record(server, false);
 	struct akasha_pane *root = pane->output->root;
 	struct akasha_view *view = pane->view;
 	pane_set_view(pane, NULL);
@@ -350,6 +489,7 @@ void pane_swap(struct akasha_server *server, const Arg *arg) {
 	if (!b || a == b) {
 		return;
 	}
+	layout_record(server, false);
 	struct akasha_view *va = a->view, *vb = b->view;
 	pane_set_view(a, NULL);
 	pane_set_view(b, NULL);
@@ -363,6 +503,7 @@ static void pane_resize(struct akasha_server *server, float delta) {
 	if (!pane || !pane->parent) {
 		return;
 	}
+	layout_record(server, true);
 	struct akasha_pane *parent = pane->parent;
 	float r = parent->ratio + (parent->first == pane ? delta : -delta);
 	parent->ratio = r < 0.1f ? 0.1f : r > 0.9f ? 0.9f : r;

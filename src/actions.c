@@ -229,6 +229,8 @@ static const struct action actions[] = {
 	{ "pane-swap", pane_swap },
 	{ "pane-grow", pane_grow },
 	{ "pane-shrink", pane_shrink },
+	{ "layout-undo", layout_undo },
+	{ "layout-redo", layout_redo },
 	{ "focus-left", focus_left },
 	{ "focus-down", focus_down },
 	{ "focus-up", focus_up },

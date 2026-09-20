@@ -208,6 +208,7 @@ struct akasha_server {
 	struct wl_listener output_manager_test;
 	struct wl_listener output_power_set_mode;
 	const char *new_output_name; /* for output_headless_add */
+	bool resizing; /* the last layout change was a resize: resizes are undone together */
 
 	pid_t overlay_pid;
 	char overlay_path[4096];
@@ -226,6 +227,14 @@ struct akasha_server {
 	bool shutting_down;
 };
 
+#define LAYOUT_HISTORY 32
+
+/* A copy of a pane tree: output NULL, the buffers in saved_view */
+struct layout {
+	struct akasha_pane *root;
+	struct akasha_pane *focused; /* in root, or NULL */
+};
+
 struct akasha_output {
 	struct wl_list link;
 	struct akasha_server *server;
@@ -237,6 +246,9 @@ struct akasha_output {
 	bool powered_off; /* screen off, but still in the layout with its panes */
 	struct wlr_box usable; /* the output minus layer-shell exclusive zones (bars) */
 	struct akasha_pane *root;
+	/* layout-undo/redo (winner-mode): earlier pane trees of this output */
+	struct layout *undo[LAYOUT_HISTORY], *redo[LAYOUT_HISTORY];
+	size_t n_undo, n_redo;
 };
 
 enum pane_split {
@@ -424,6 +436,8 @@ void pane_output_add(struct akasha_output *output);
 void pane_output_remove(struct akasha_output *output);
 void pane_forget_view(struct akasha_server *server, struct akasha_view *view);
 void pane_saved_finish(struct akasha_server *server);
+void layout_undo(struct akasha_server *server, const Arg *arg);
+void layout_redo(struct akasha_server *server, const Arg *arg);
 struct akasha_view *buffer_first_hidden(struct akasha_server *server);
 
 /* view.c */
