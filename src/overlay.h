@@ -106,6 +106,7 @@ struct overlay {
 	char **titles;
 	bool renaming;
 	bool commands; /* M-x: the list is actions, Enter runs one */
+	bool other; /* Enter shows the buffer in the other pane */
 	char rename_target[256];
 	char message[256]; /* last error shown in the hint line */
 	size_t n_names;

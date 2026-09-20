@@ -359,7 +359,7 @@ void render(struct overlay *o) {
 		draw_text(cr, font_prompt, o->query, color_fg, x0, y, col_w, &tw, &th);
 	} else {
 		draw_text(cr, font_prompt, o->renaming ? "(automatic name)" :
-			o->commands ? "M-x" : "Switch to buffer…",
+			o->commands ? "M-x" : o->other ? "Buffer for the other pane…" : "Switch to buffer…",
 			color_dim, x0, y, col_w, NULL, &th);
 		tw = 0;
 	}
@@ -443,8 +443,8 @@ void render(struct overlay *o) {
 		hint = "Enter rename    empty = automatic name    Esc cancel";
 	} else if (o->column == 0 && o->n_matches) {
 		hint = o->n_shelf ?
-			"Enter switch    Tab / ↑↓ select    C-r rename    → shelf    Esc close" :
-			"Enter switch    Tab / ↑↓ select    C-r rename    Esc close";
+			"Enter switch    C-o other pane    C-r rename    → shelf    Esc close" :
+			"Enter switch    C-o other pane    Tab / ↑↓ select    C-r rename    Esc close";
 	}
 	if (o->commands) {
 		hint = "Enter run    type an argument after the name    Tab / ↑↓ select    Esc close";
@@ -518,7 +518,7 @@ static void clock_arm(struct overlay *o, bool on) {
 	timerfd_settime(o->clock_fd, 0, &spec, NULL);
 }
 
-static void show(struct overlay *o, bool commands) {
+static void show(struct overlay *o, bool commands, bool other) {
 	if (o->visible) {
 		return;
 	}
@@ -527,6 +527,7 @@ static void show(struct overlay *o, bool commands) {
 	o->shelf_sel = 0;
 	o->renaming = false;
 	o->commands = commands;
+	o->other = other;
 	o->message[0] = '\0';
 	refresh_names(o);
 	o->surface = wl_compositor_create_surface(o->compositor);
@@ -752,7 +753,8 @@ static void switch_to(struct overlay *o, size_t match) {
 		run_command(o, match);
 		return;
 	}
-	snprintf(cmd, sizeof(cmd), "switch %s", o->names[o->matches[match]]);
+	snprintf(cmd, sizeof(cmd), "%s %s", o->other ? "other-pane" : "switch",
+		o->names[o->matches[match]]);
 	ipc_request(o, cmd, NULL, NULL);
 	hide(o);
 }
@@ -824,6 +826,12 @@ static void handle_key(struct overlay *o, uint32_t keycode) {
 	}
 	if (sym == XKB_KEY_Escape || (ctrl && sym == XKB_KEY_g)) {
 		hide(o);
+		return;
+	}
+	/* C-o: the selected buffer in the other pane */
+	if (ctrl && sym == XKB_KEY_o && !o->renaming && !o->commands && !shelf && o->n_matches) {
+		o->other = true;
+		switch_to(o, o->selected);
 		return;
 	}
 	if (ctrl && sym == XKB_KEY_r && !o->renaming && !o->commands && !shelf && o->n_matches) {
@@ -1160,11 +1168,12 @@ static void handle_event_line(struct overlay *o, const char *line) {
 	/* "overlay" toggles; "overlay<TAB>commands" opens M-x, or switches to it */
 	if (strncmp(line, "overlay", 7) == 0 && (line[7] == '\0' || line[7] == '\t')) {
 		bool commands = strcmp(line + 7, "\tcommands") == 0;
-		if (o->visible && o->commands == commands) {
+		bool other = strcmp(line + 7, "\tother") == 0;
+		if (o->visible && o->commands == commands && o->other == other) {
 			hide(o);
 		} else {
 			hide(o);
-			show(o, commands);
+			show(o, commands, other);
 		}
 		return;
 	}

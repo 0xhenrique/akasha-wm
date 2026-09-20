@@ -502,6 +502,37 @@ static void pane_split(struct akasha_server *server, const Arg *arg) {
 	refocus(server);
 }
 
+
+/*
+ * Like Emacs' switch-to-buffer-other-window: the buffer goes to the next pane
+ * (split off if there is just one) and that pane gets focus. Already shown:
+ * its pane gets focus. Without a buffer name, the overlay asks for one.
+ */
+void other_pane(struct akasha_server *server, const Arg *arg) {
+	if (!arg || !arg->s) {
+		overlay_toggle(server, &(Arg){ .s = "other" });
+		return;
+	}
+	struct akasha_view *view = buffer_by_name(server, arg->s);
+	struct akasha_pane *pane = server->focused_pane;
+	if (!view) {
+		alog("other-pane: no buffer %s", arg->s);
+		return;
+	}
+	if (view->pane || !pane) {
+		buffer_show(view);
+		return;
+	}
+	struct akasha_pane *other = pane_next_leaf(server, pane);
+	if (other == pane) {
+		pane_split(server, &(Arg){ .i = pane->box.width < pane->box.height });
+		other = pane->second;
+	} else {
+		layout_record(server, false);
+	}
+	server->focused_pane = other;
+	buffer_show(view);
+}
 void split_right(struct akasha_server *server, const Arg *arg) {
 	pane_split(server, &(Arg){ .i = 0 });
 }

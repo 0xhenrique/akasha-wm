@@ -430,6 +430,7 @@ void focus_left(struct akasha_server *server, const Arg *arg);
 void focus_down(struct akasha_server *server, const Arg *arg);
 void focus_up(struct akasha_server *server, const Arg *arg);
 void focus_right(struct akasha_server *server, const Arg *arg);
+void other_pane(struct akasha_server *server, const Arg *arg);
 struct akasha_pane *pane_first_leaf(struct akasha_pane *pane);
 struct akasha_pane *pane_at(struct akasha_server *server, double lx, double ly);
 void pane_layout(struct akasha_pane *pane, struct wlr_box box);
