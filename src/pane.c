@@ -108,6 +108,7 @@ struct akasha_pane *pane_at(struct akasha_server *server, double lx, double ly) 
 
 static void layout_history_clear(struct akasha_output *output);
 static void layout_record(struct akasha_server *server, bool resize);
+static void registers_finish(struct akasha_server *server);
 
 /* most recently used buffer that no pane shows */
 struct akasha_view *buffer_first_hidden(struct akasha_server *server) {
@@ -180,6 +181,11 @@ void pane_forget_view(struct akasha_server *server, struct akasha_view *view) {
 	wl_list_for_each(saved, &server->saved_layouts, link) {
 		pane_forget(saved->root, view);
 	}
+	for (size_t i = 0; i < LENGTH(server->registers); i++) {
+		if (server->registers[i]) {
+			pane_forget(server->registers[i]->root, view);
+		}
+	}
 	struct akasha_output *output;
 	wl_list_for_each(output, &server->outputs, link) {
 		for (size_t i = 0; i < output->n_undo; i++) {
@@ -192,6 +198,7 @@ void pane_forget_view(struct akasha_server *server, struct akasha_view *view) {
 }
 
 void pane_saved_finish(struct akasha_server *server) {
+	registers_finish(server);
 	struct saved_layout *saved, *tmp;
 	wl_list_for_each_safe(saved, tmp, &server->saved_layouts, link) {
 		saved_layout_free(saved);
@@ -390,6 +397,80 @@ void layout_undo(struct akasha_server *server, const Arg *arg) {
 
 void layout_redo(struct akasha_server *server, const Arg *arg) {
 	layout_step(server, false);
+}
+
+/*
+ * Layout registers, like Emacs' window-configuration-to-register: save the
+ * focused output's panes under a key, put them back later (on whichever
+ * output has focus then). Without an argument, the next key names it.
+ */
+static void layout_register(struct akasha_server *server, int what, char reg) {
+	struct akasha_pane *pane = server->focused_pane;
+	if (!pane) {
+		return;
+	}
+	struct akasha_output *output = pane->output;
+	if (what == 1) {
+		layout_free(server->registers[(int)reg]);
+		server->registers[(int)reg] = layout_take(output);
+		alog("layout saved to register %c", reg);
+		return;
+	}
+	const struct layout *layout = server->registers[(int)reg];
+	if (!layout) {
+		alog("register %c is empty", reg);
+		return;
+	}
+	layout_record(server, false);
+	layout_apply(output, layout);
+	alog("layout loaded from register %c", reg);
+}
+
+static void layout_register_action(struct akasha_server *server, const Arg *arg, int what) {
+	if (arg && arg->s) {
+		if (strlen(arg->s) == 1 && arg->s[0] > ' ' && arg->s[0] < 0x7f) {
+			layout_register(server, what, arg->s[0]);
+		} else {
+			alog("a register is one printable character, not \"%s\"", arg->s);
+		}
+		return;
+	}
+	server->register_pending = what;
+	const char *f[] = { "chord", what == 1 ? "Save layout to register:" : "Load layout from register:" };
+	ipc_event(server, f, 2);
+}
+
+void layout_save(struct akasha_server *server, const Arg *arg) {
+	layout_register_action(server, arg, 1);
+}
+
+void layout_load(struct akasha_server *server, const Arg *arg) {
+	layout_register_action(server, arg, 2);
+}
+
+/* A key while a register is asked for: false for modifiers, which wait */
+bool layout_register_key(struct akasha_server *server, xkb_keysym_t sym) {
+	uint32_t c = xkb_keysym_to_utf32(sym);
+	bool modifier = (sym >= XKB_KEY_Shift_L && sym <= XKB_KEY_Hyper_R) ||
+		(sym >= XKB_KEY_ISO_Lock && sym <= XKB_KEY_ISO_Level5_Lock);
+	if (modifier) {
+		return false;
+	}
+	int what = server->register_pending;
+	server->register_pending = 0;
+	const char *f[] = { "chord-end" };
+	ipc_event(server, f, 1);
+	if (c > ' ' && c < 0x7f) {
+		layout_register(server, what, (char)c);
+	}
+	return true;
+}
+
+static void registers_finish(struct akasha_server *server) {
+	for (size_t i = 0; i < LENGTH(server->registers); i++) {
+		layout_free(server->registers[i]);
+		server->registers[i] = NULL;
+	}
 }
 static void pane_focus(struct akasha_server *server, struct akasha_pane *pane) {
 	if (!pane) {

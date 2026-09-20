@@ -603,7 +603,8 @@ static void hint_render(struct overlay *o) {
 	cairo_paint(cr);
 	cairo_set_operator(cr, CAIRO_OPERATOR_OVER);
 	char title[300];
-	snprintf(title, sizeof(title), "%s-", o->hint_prefix);
+	/* "Super+x-" when keys can follow, a prompt as it is */
+	snprintf(title, sizeof(title), "%s%s", o->hint_prefix, o->n_hint ? "-" : "");
 	draw_text(cr, font_small, title, color_dim, HINT_PAD, HINT_PAD, o->hint_w - 2 * HINT_PAD,
 		NULL, NULL);
 	int cols = (o->hint_w - 2 * HINT_PAD) / HINT_COL_W;

@@ -101,6 +101,16 @@ static void chord_end(struct akasha_server *server) {
 	}
 }
 
+/* Gives up on a key sequence, or on naming a register */
+static void sequence_cancel(struct akasha_server *server) {
+	if (server->register_pending) {
+		server->register_pending = 0;
+		const char *f[] = { "chord-end" };
+		ipc_event(server, f, 1);
+	}
+	chord_end(server);
+}
+
 /* For the overlay's hint: the keys typed so far, then each key that can follow and what it does */
 static void chord_announce(struct akasha_server *server) {
 	struct akasha_config *c = &server->config;
@@ -275,8 +285,8 @@ static void keyboard_handle_key(struct wl_listener *listener, void *data) {
 		server->mod_tap_armed = is_mod && (mods & ~server->modkey) == 0;
 	} else if (is_mod && server->mod_tap_armed) {
 		server->mod_tap_armed = false;
-		if (server->n_chord > 0) {
-			chord_end(server); /* tapping the modifier gives up on a sequence */
+		if (server->n_chord > 0 || server->register_pending) {
+			sequence_cancel(server); /* tapping the modifier gives up on a sequence */
 		} else {
 			overlay_toggle(server, NULL);
 		}
@@ -285,13 +295,15 @@ static void keyboard_handle_key(struct wl_listener *listener, void *data) {
 	bool handled = false;
 	if (pressed) {
 		if (server->locked) {
-			chord_end(server);
+			sequence_cancel(server);
 		}
 		/* before running it, in case the binding moves keyboard focus */
 		key_swallow(server, event->keycode);
 		for (int i = 0; i < nsyms && !handled; i++) {
 			handled = handle_builtin_binding(server, mods, syms[i]) ||
-				(!server->locked && handle_binding(server, mods, syms[i]));
+				(!server->locked && (server->register_pending ?
+					layout_register_key(server, syms[i]) :
+					handle_binding(server, mods, syms[i])));
 		}
 		if (!handled) {
 			key_unswallow(server, event->keycode);

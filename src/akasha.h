@@ -209,6 +209,8 @@ struct akasha_server {
 	struct wl_listener output_power_set_mode;
 	const char *new_output_name; /* for output_headless_add */
 	bool resizing; /* the last layout change was a resize: resizes are undone together */
+	struct layout *registers[128]; /* layout-save/layout-load, by a printable ASCII key */
+	int register_pending; /* 1 save, 2 load: the next key names the register */
 
 	pid_t overlay_pid;
 	char overlay_path[4096];
@@ -438,6 +440,9 @@ void pane_forget_view(struct akasha_server *server, struct akasha_view *view);
 void pane_saved_finish(struct akasha_server *server);
 void layout_undo(struct akasha_server *server, const Arg *arg);
 void layout_redo(struct akasha_server *server, const Arg *arg);
+void layout_save(struct akasha_server *server, const Arg *arg);
+void layout_load(struct akasha_server *server, const Arg *arg);
+bool layout_register_key(struct akasha_server *server, xkb_keysym_t sym);
 struct akasha_view *buffer_first_hidden(struct akasha_server *server);
 
 /* view.c */
