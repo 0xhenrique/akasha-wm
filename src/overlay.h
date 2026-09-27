@@ -34,6 +34,15 @@ struct item {
 	char label[160];
 };
 
+/* An installed application, from its .desktop file (overlay-apps.c) */
+struct app {
+	char *id; /* desktop file id: firefox, org.gnome.Nautilus */
+	char *name; /* NULL: hidden, only there to hide the same id elsewhere */
+	char *comment;
+	char *exec; /* a shell command, field codes removed */
+	char *wmclass;
+};
+
 struct rect {
 	int x, y, w, h;
 	size_t index;
@@ -104,6 +113,7 @@ struct overlay {
 	char **names;
 	char **states;
 	char **titles;
+	char **app_ids; /* of each buffer, to find an app's buffers */
 	bool renaming;
 	bool commands; /* M-x: the list is actions, Enter runs one */
 	bool other; /* Enter shows the buffer in the other pane */
@@ -115,6 +125,12 @@ struct overlay {
 	size_t *matches;
 	size_t n_matches;
 	size_t selected;
+	/* rows after the buffers: matching apps, then "Run: query" */
+	struct app *apps;
+	size_t n_apps;
+	char apps_stamp[1024];
+	size_t *app_matches;
+	size_t n_app_matches;
 
 	struct item shelf[SHELF_MAX];
 	size_t n_shelf;
@@ -150,6 +166,13 @@ struct overlay {
 /* overlay.c */
 void render(struct overlay *o);
 void hide(struct overlay *o);
+
+/* overlay-apps.c */
+void apps_load(struct overlay *o);
+void apps_match(struct overlay *o);
+void app_open(struct overlay *o, size_t app_index, bool new_window, char *cmd, size_t size);
+bool app_running(struct overlay *o, size_t app_index);
+void apps_finish(struct overlay *o);
 
 /* overlay-shelf.c */
 void shelf_init(struct overlay *o);

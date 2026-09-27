@@ -7,6 +7,8 @@ tmp=$(mktemp -d "${TMPDIR:-/tmp}/akasha-test-$name.XXXXXX")
 
 mkdir -p "$tmp/config/akasha"
 [ -f "$src/$name.config" ] && cp "$src/$name.config" "$tmp/config/akasha/config"
+# NAME.env: environment for akasha and so for everything it starts
+[ -f "$src/$name.env" ] && . "$src/$name.env"
 if [ -z "$XDG_RUNTIME_DIR" ]; then
 	export XDG_RUNTIME_DIR="$tmp/run"
 	mkdir -m 700 "$XDG_RUNTIME_DIR"

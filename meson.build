@@ -116,7 +116,7 @@ wayland_client = dependency('wayland-client')
 
 overlay_exe = executable(
 	'akasha-overlay',
-	['src/overlay.c', 'src/overlay-shelf.c'] + client_protocol_src,
+	['src/overlay.c', 'src/overlay-shelf.c', 'src/overlay-apps.c'] + client_protocol_src,
 	dependencies: [
 		wayland_client,
 		dependency('wayland-cursor'),

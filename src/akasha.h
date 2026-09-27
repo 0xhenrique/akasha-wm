@@ -477,6 +477,7 @@ void view_handle_unmap(struct akasha_view *view);
 void view_handle_set_app_id(struct wl_listener *listener, void *data);
 void view_handle_set_title(struct wl_listener *listener, void *data);
 const char *view_title(struct akasha_view *view);
+const char *view_app_id(struct akasha_view *view);
 bool view_rule_floats(struct akasha_view *view);
 const char *buffer_rename(struct akasha_view *view, const char *name);
 struct akasha_view *buffer_by_name(struct akasha_server *server, const char *name);

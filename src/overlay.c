@@ -130,6 +130,13 @@ static void update_matches(struct overlay *o) {
 	free(scores);
 	/* With no query, preselect the previous buffer: tap, Enter toggles. */
 	o->selected = (!o->query[0] && o->n_matches > 1 && !o->commands) ? 1 : 0;
+	apps_match(o);
+}
+
+/* The list: buffer matches, app matches, then "Run: query" while typing */
+static size_t row_count(struct overlay *o) {
+	bool run = o->query[0] && !o->commands && !o->other && !o->renaming;
+	return o->n_matches + o->n_app_matches + run;
 }
 
 /* ibuffer-style: marks by buffer name, so they survive the list changing */
@@ -204,12 +211,15 @@ static void refresh_names(struct overlay *o) {
 	o->n_names = 0;
 	ipc_request(o, o->commands ? "actions" : "list", &o->names, &o->n_names);
 	free(o->titles);
+	free(o->app_ids);
 	o->states = calloc(o->n_names + 1, sizeof(char *));
 	o->titles = calloc(o->n_names + 1, sizeof(char *));
+	o->app_ids = calloc(o->n_names + 1, sizeof(char *));
 	for (size_t i = 0; i < o->n_names; i++) {
-		/* name<TAB>state<TAB>title, or for M-x name<TAB>keys */
+		/* name<TAB>state<TAB>title<TAB>app id, or for M-x name<TAB>keys */
 		o->states[i] = "hidden";
 		o->titles[i] = "";
+		o->app_ids[i] = "";
 		char *tab = strchr(o->names[i], '\t');
 		if (tab) {
 			*tab = '\0';
@@ -218,6 +228,15 @@ static void refresh_names(struct overlay *o) {
 			if (tab2) {
 				*tab2 = '\0';
 				o->titles[i] = tab2 + 1;
+				char *tab3 = strchr(tab2 + 1, '\t');
+				if (tab3) {
+					*tab3 = '\0';
+					o->app_ids[i] = tab3 + 1;
+					tab3 = strchr(tab3 + 1, '\t');
+					if (tab3) {
+						*tab3 = '\0'; /* later fields */
+					}
+				}
 			}
 		}
 	}
@@ -446,27 +465,31 @@ void render(struct overlay *o) {
 		max_rows = 1;
 	}
 	o->n_buffer_rects = 0;
-	if (o->n_matches == 0) {
-		char line[300];
-		if (o->commands) {
-			snprintf(line, sizeof(line), "No such command");
-		} else if (o->query[0]) {
-			snprintf(line, sizeof(line), "Run: %s", o->query);
-		} else {
-			snprintf(line, sizeof(line), "No buffers. Type a command to run it.");
-		}
-		draw_row(cr, line, NULL, o->query[0] && o->column == 0, x0, y, col_w, row_h);
+	size_t rows = row_count(o);
+	if (rows == 0) {
+		draw_row(cr, o->commands ? "No such command" : "No buffers. Type a command to run it.",
+			NULL, false, x0, y, col_w, row_h);
 	}
 	size_t first = o->selected >= (size_t)max_rows ? o->selected - max_rows + 1 : 0;
-	for (size_t i = first; i < o->n_matches && i < first + max_rows; i++) {
-		size_t idx = o->matches[i];
-		const char *tag = o->commands ? (o->states[idx][0] ? o->states[idx] : NULL) :
-			strcmp(o->states[idx], "hidden") ? o->states[idx] : NULL;
-		char shown[300];
-		snprintf(shown, sizeof(shown), "%s%s", !o->commands && mark_find(o, o->names[idx]) >= 0 ?
-			"● " : "", o->names[idx]);
-		draw_buffer_row(cr, shown, o->titles[idx], tag,
-			i == o->selected && o->column == 0, x0, y, col_w, buf_row_h);
+	for (size_t i = first; i < rows && i < first + max_rows; i++) {
+		bool sel = i == o->selected && o->column == 0;
+		if (i < o->n_matches) {
+			size_t idx = o->matches[i];
+			const char *tag = o->commands ? (o->states[idx][0] ? o->states[idx] : NULL) :
+				strcmp(o->states[idx], "hidden") ? o->states[idx] : NULL;
+			char shown[300];
+			snprintf(shown, sizeof(shown), "%s%s", !o->commands && mark_find(o, o->names[idx]) >= 0 ?
+				"● " : "", o->names[idx]);
+			draw_buffer_row(cr, shown, o->titles[idx], tag, sel, x0, y, col_w, buf_row_h);
+		} else if (i < o->n_matches + o->n_app_matches) {
+			size_t a = o->app_matches[i - o->n_matches];
+			draw_buffer_row(cr, o->apps[a].name, o->apps[a].comment,
+				app_running(o, a) ? "app, running" : "app", sel, x0, y, col_w, buf_row_h);
+		} else {
+			char line[300];
+			snprintf(line, sizeof(line), "Run: %s", o->query);
+			draw_row(cr, line, NULL, sel, x0, y + (buf_row_h - row_h) / 2, col_w, row_h);
+		}
 		if (o->n_buffer_rects < ROWS_MAX) {
 			o->buffer_rects[o->n_buffer_rects++] = (struct rect){ x0, y, col_w, buf_row_h, i };
 		}
@@ -509,6 +532,10 @@ void render(struct overlay *o) {
 		"Enter run    Esc close";
 	if (o->renaming) {
 		hint = "Enter rename    empty = automatic name    Esc cancel";
+	} else if (o->column == 0 && o->selected >= o->n_matches + o->n_app_matches && rows) {
+		hint = "Enter run    Tab / ↑↓ select    Esc close";
+	} else if (o->column == 0 && o->selected >= o->n_matches && rows) {
+		hint = "Enter open (switches to it if running)    S-Enter new window    Esc close";
 	} else if (o->column == 0 && o->n_matches) {
 		hint = o->n_shelf ?
 			"Enter switch    C-o other pane    C-r rename    C-SPC mark    C-k close    → shelf    Esc close" :
@@ -598,6 +625,9 @@ static void show(struct overlay *o, bool commands, bool other) {
 	o->other = other;
 	marks_clear(o);
 	o->message[0] = '\0';
+	if (!commands) {
+		apps_load(o);
+	}
 	refresh_names(o);
 	o->surface = wl_compositor_create_surface(o->compositor);
 	wl_surface_add_listener(o->surface, &surface_listener, o);
@@ -842,14 +872,31 @@ static void rename_finish(struct overlay *o) {
 	render(o);
 }
 
-static void activate(struct overlay *o) {
+/* Enter on list row `row`; new_window: Shift+Enter on an app */
+static void activate_row(struct overlay *o, size_t row, bool new_window) {
+	if (row < o->n_matches) {
+		switch_to(o, row);
+	} else if (row < o->n_matches + o->n_app_matches) {
+		char cmd[4200];
+		app_open(o, o->app_matches[row - o->n_matches], new_window, cmd, sizeof(cmd));
+		ipc_request(o, cmd, NULL, NULL);
+		hide(o);
+	} else if (o->query[0] && !o->commands && !o->other) {
+		char cmd[512];
+		snprintf(cmd, sizeof(cmd), "spawn %s", o->query);
+		ipc_request(o, cmd, NULL, NULL);
+		hide(o);
+	}
+}
+
+static void activate(struct overlay *o, bool shift) {
 	if (o->renaming) {
 		rename_finish(o);
 	} else if (o->column == 1) {
 		shelf_set_clipboard(o, o->shelf_sel);
 		hide(o);
-	} else if (o->n_matches > 0) {
-		switch_to(o, o->selected);
+	} else if (row_count(o) > 0) {
+		activate_row(o, o->selected, shift);
 	} else if (o->commands) {
 		snprintf(o->message, sizeof(o->message), "No such command");
 		render(o);
@@ -881,7 +928,11 @@ static void handle_key(struct overlay *o, uint32_t keycode) {
 	bool ctrl = xkb_state_mod_name_is_active(o->xkb_state,
 		XKB_MOD_NAME_CTRL, XKB_STATE_MODS_EFFECTIVE) > 0;
 	bool shelf = o->column == 1;
-	size_t n = shelf ? o->n_shelf : (o->n_matches ? o->n_matches : 1);
+	bool shift = xkb_state_mod_name_is_active(o->xkb_state,
+		XKB_MOD_NAME_SHIFT, XKB_STATE_MODS_EFFECTIVE) > 0;
+	size_t n = shelf ? o->n_shelf : (row_count(o) ? row_count(o) : 1);
+	/* buffer actions need a buffer row selected, not an app or Run */
+	bool on_buffer = !o->renaming && !o->commands && !shelf && o->selected < o->n_matches;
 	size_t *sel = shelf ? &o->shelf_sel : &o->selected;
 	o->message[0] = '\0';
 
@@ -899,25 +950,24 @@ static void handle_key(struct overlay *o, uint32_t keycode) {
 		return;
 	}
 	/* ibuffer: C-SPC marks and moves on, C-k closes, C-S-k kill!s (marked, else selected) */
-	if (ctrl && sym == XKB_KEY_space && !o->renaming && !o->commands && !shelf && o->n_matches) {
+	if (ctrl && sym == XKB_KEY_space && on_buffer) {
 		mark_toggle(o, o->names[o->matches[o->selected]]);
 		o->selected = (o->selected + 1) % o->n_matches;
 		render(o);
 		return;
 	}
-	if (ctrl && (sym == XKB_KEY_k || sym == XKB_KEY_K) && !o->renaming && !o->commands &&
-			!shelf && o->n_matches) {
+	if (ctrl && (sym == XKB_KEY_k || sym == XKB_KEY_K) && on_buffer) {
 		close_buffers(o, sym == XKB_KEY_K);
 		render(o);
 		return;
 	}
 	/* C-o: the selected buffer in the other pane */
-	if (ctrl && sym == XKB_KEY_o && !o->renaming && !o->commands && !shelf && o->n_matches) {
+	if (ctrl && sym == XKB_KEY_o && on_buffer) {
 		o->other = true;
 		switch_to(o, o->selected);
 		return;
 	}
-	if (ctrl && sym == XKB_KEY_r && !o->renaming && !o->commands && !shelf && o->n_matches) {
+	if (ctrl && sym == XKB_KEY_r && on_buffer) {
 		o->renaming = true;
 		snprintf(o->rename_target, sizeof(o->rename_target), "%s",
 			o->names[o->matches[o->selected]]);
@@ -926,7 +976,7 @@ static void handle_key(struct overlay *o, uint32_t keycode) {
 		return;
 	}
 	if (sym == XKB_KEY_Return || sym == XKB_KEY_KP_Enter) {
-		activate(o);
+		activate(o, shift);
 		return;
 	}
 	if (sym == XKB_KEY_Up || sym == XKB_KEY_ISO_Left_Tab || (ctrl && sym == XKB_KEY_p)) {
@@ -1140,7 +1190,7 @@ static void handle_ptr_button(void *data, struct wl_pointer *pointer, uint32_t s
 	}
 	r = rect_at(o->buffer_rects, o->n_buffer_rects, o->px, o->py);
 	if (r) {
-		switch_to(o, r->index);
+		activate_row(o, r->index, false);
 	}
 }
 
@@ -1393,6 +1443,7 @@ int main(void) {
 	}
 
 	shelf_finish(&o);
+	apps_finish(&o);
 	hint_hide(&o);
 	hide(&o);
 	wl_display_disconnect(o.display);

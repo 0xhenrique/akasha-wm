@@ -45,7 +45,7 @@ static struct akasha_view *view_parent(struct akasha_view *view) {
 	return parent ? parent : view->floating ? view->float_parent : NULL;
 }
 
-static const char *view_app_id(struct akasha_view *view) {
+const char *view_app_id(struct akasha_view *view) {
 	switch (view->type) {
 	case VIEW_XDG:
 		return view->xdg_toplevel->app_id;

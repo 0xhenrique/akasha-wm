@@ -141,11 +141,12 @@ static void handle_command(struct ipc_client *client, char *line) {
 		struct akasha_view *current = buffer_current(server);
 		wl_list_for_each(view, &server->buffers, link) {
 			const char *title = view_title(view);
+			const char *app_id = view_app_id(view);
 			const char *f[] = { view->name,
 				view == current ? "current" : view->pane ? "visible" :
 				view->is_new ? "new" : "hidden",
-				title ? title : "" };
-			client_send(client, f, 3);
+				title ? title : "", app_id ? app_id : "" };
+			client_send(client, f, 4);
 		}
 		reply_ok(client);
 		return;
