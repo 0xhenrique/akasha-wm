@@ -157,6 +157,8 @@ static void pane_restore_views(struct akasha_pane *pane, struct akasha_output *o
 		pane->saved_view = NULL;
 		if (view && !view->pane) {
 			pane_set_view(pane, view);
+		} else {
+			pane->dedicated = false;
 		}
 		return;
 	}
@@ -289,6 +291,7 @@ static struct akasha_pane *pane_clone(const struct akasha_pane *src, struct akas
 	pane->split = src->split;
 	pane->ratio = src->ratio;
 	pane->box = src->box;
+	pane->dedicated = src->dedicated;
 	if (src->split == SPLIT_NONE) {
 		pane->saved_view = live ? src->view : src->saved_view;
 	} else {
@@ -497,6 +500,8 @@ static void pane_split(struct akasha_server *server, const Arg *arg) {
 	pane->first = pane_new(pane->output, pane);
 	pane->second = pane_new(pane->output, pane);
 	pane_set_view(pane->first, view);
+	pane->first->dedicated = pane->dedicated;
+	pane->dedicated = false;
 	pane_set_view(pane->second, buffer_first_hidden(server));
 	server->focused_pane = pane->first;
 	refocus(server);
@@ -524,6 +529,9 @@ void other_pane(struct akasha_server *server, const Arg *arg) {
 		return;
 	}
 	struct akasha_pane *other = pane_next_leaf(server, pane);
+	while (other != pane && other->dedicated) {
+		other = pane_next_leaf(server, other);
+	}
 	if (other == pane) {
 		pane_split(server, &(Arg){ .i = pane->box.width < pane->box.height });
 		other = pane->second;
@@ -533,6 +541,32 @@ void other_pane(struct akasha_server *server, const Arg *arg) {
 	server->focused_pane = other;
 	buffer_show(view);
 }
+
+/* Like Emacs' dedicated windows: the pane keeps its buffer */
+void pane_dedicate(struct akasha_server *server, const Arg *arg) {
+	struct akasha_pane *pane = server->focused_pane;
+	if (!pane || !pane->view) {
+		return;
+	}
+	pane->dedicated = !pane->dedicated;
+	alog(pane->dedicated ? "pane dedicated to %s" : "pane no longer dedicated to %s",
+		pane->view->name);
+}
+
+/* Where a buffer being shown goes: the focused pane, unless it's dedicated */
+struct akasha_pane *pane_for_buffer(struct akasha_server *server) {
+	struct akasha_pane *pane = server->focused_pane;
+	if (!pane || !pane->dedicated || !pane->view) {
+		return pane;
+	}
+	for (struct akasha_pane *p = pane_next_leaf(server, pane); p != pane;
+			p = pane_next_leaf(server, p)) {
+		if (!p->dedicated) {
+			return p;
+		}
+	}
+	return NULL;
+}
 void split_right(struct akasha_server *server, const Arg *arg) {
 	pane_split(server, &(Arg){ .i = 0 });
 }
@@ -541,14 +575,12 @@ void split_below(struct akasha_server *server, const Arg *arg) {
 	pane_split(server, &(Arg){ .i = 1 });
 }
 
-void pane_close(struct akasha_server *server, const Arg *arg) {
-	struct akasha_pane *pane = server->focused_pane;
-	if (!pane || !pane->parent) {
-		return;
-	}
-	layout_record(server, false);
+/* Takes a leaf out of its split; its sibling fills the space. Focus stays
+ * where it was, or goes to the sibling if it was in the pane that went. */
+static void pane_remove(struct akasha_server *server, struct akasha_pane *pane) {
 	struct akasha_pane *parent = pane->parent;
 	struct akasha_pane *sibling = parent->first == pane ? parent->second : parent->first;
+	bool refocus_sibling = server->focused_pane == pane || server->focused_pane == sibling;
 	pane_set_view(pane, NULL);
 
 	struct akasha_view *view = sibling->view;
@@ -557,6 +589,7 @@ void pane_close(struct akasha_server *server, const Arg *arg) {
 	}
 	parent->split = sibling->split;
 	parent->ratio = sibling->ratio;
+	parent->dedicated = sibling->dedicated;
 	parent->first = sibling->first;
 	parent->second = sibling->second;
 	if (parent->first) {
@@ -566,8 +599,30 @@ void pane_close(struct akasha_server *server, const Arg *arg) {
 	pane_set_view(parent, view);
 	free(pane);
 	free(sibling);
-	server->focused_pane = pane_first_leaf(parent);
+	if (refocus_sibling) {
+		server->focused_pane = pane_first_leaf(parent);
+	}
+}
+
+void pane_close(struct akasha_server *server, const Arg *arg) {
+	struct akasha_pane *pane = server->focused_pane;
+	if (!pane || !pane->parent) {
+		return;
+	}
+	layout_record(server, false);
+	pane_remove(server, pane);
 	refocus(server);
+}
+
+/* The buffer of a pane closed (or stopped being a buffer): a dedicated pane
+ * goes with it, like in Emacs; others show the next hidden buffer */
+void pane_buffer_gone(struct akasha_server *server, struct akasha_pane *pane) {
+	if (pane->dedicated && pane->parent) {
+		pane_remove(server, pane);
+		return;
+	}
+	pane->dedicated = false;
+	pane_display(pane, buffer_first_hidden(server));
 }
 
 void pane_only(struct akasha_server *server, const Arg *arg) {
@@ -578,6 +633,7 @@ void pane_only(struct akasha_server *server, const Arg *arg) {
 	layout_record(server, false);
 	struct akasha_pane *root = pane->output->root;
 	struct akasha_view *view = pane->view;
+	bool dedicated = pane->dedicated;
 	pane_set_view(pane, NULL);
 	pane_hide_all(root);
 	pane_free(root->first);
@@ -585,6 +641,7 @@ void pane_only(struct akasha_server *server, const Arg *arg) {
 	root->first = root->second = NULL;
 	root->split = SPLIT_NONE;
 	pane_set_view(root, view);
+	root->dedicated = dedicated;
 	server->focused_pane = root;
 	refocus(server);
 }
@@ -607,6 +664,9 @@ void pane_swap(struct akasha_server *server, const Arg *arg) {
 	pane_set_view(b, NULL);
 	pane_set_view(a, vb);
 	pane_set_view(b, va);
+	bool dedicated = a->dedicated;
+	a->dedicated = b->dedicated;
+	b->dedicated = dedicated;
 	pane_focus(server, b);
 }
 

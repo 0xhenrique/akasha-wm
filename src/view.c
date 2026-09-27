@@ -600,7 +600,14 @@ void buffer_show(struct akasha_view *buffer) {
 	if (buffer->pane) {
 		server->focused_pane = buffer->pane;
 	} else if (server->focused_pane) {
-		pane_display(server->focused_pane, buffer);
+		/* a dedicated pane keeps its buffer: this one goes to another pane */
+		struct akasha_pane *target = pane_for_buffer(server);
+		if (!target) {
+			alog("every pane is dedicated; %s stays hidden", buffer->name);
+			return;
+		}
+		server->focused_pane = target;
+		pane_display(target, buffer);
 	}
 	wl_list_remove(&buffer->link);
 	wl_list_insert(&server->buffers, &buffer->link);
@@ -755,7 +762,7 @@ void view_handle_unmap(struct akasha_view *view) {
 		ipc_event(server, f, 2);
 	}
 	if (pane) {
-		pane_display(pane, buffer_first_hidden(server));
+		pane_buffer_gone(server, pane);
 	}
 	view_release_children(view);
 	refocus(server);

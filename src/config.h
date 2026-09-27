@@ -55,6 +55,7 @@ const char *const chords[] = {
 	"bind MOD+x o pane-next",
 	"bind MOD+x b overlay",
 	"bind MOD+x 4 b other-pane",
+	"bind MOD+x d pane-dedicate",
 	"bind MOD+x k kill",
 	"bind MOD+x Shift+k kill!",
 	"bind MOD+x r w layout-save",

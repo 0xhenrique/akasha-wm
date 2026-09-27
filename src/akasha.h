@@ -268,6 +268,7 @@ struct akasha_pane {
 	struct akasha_pane *first, *second;
 	struct akasha_view *view;
 	struct akasha_view *saved_view; /* in a saved layout: what it showed */
+	bool dedicated; /* keeps its buffer: others go to another pane, and it closes with it */
 	struct wlr_box box;
 };
 
@@ -431,6 +432,9 @@ void focus_down(struct akasha_server *server, const Arg *arg);
 void focus_up(struct akasha_server *server, const Arg *arg);
 void focus_right(struct akasha_server *server, const Arg *arg);
 void other_pane(struct akasha_server *server, const Arg *arg);
+void pane_dedicate(struct akasha_server *server, const Arg *arg);
+struct akasha_pane *pane_for_buffer(struct akasha_server *server);
+void pane_buffer_gone(struct akasha_server *server, struct akasha_pane *pane);
 struct akasha_pane *pane_first_leaf(struct akasha_pane *pane);
 struct akasha_pane *pane_at(struct akasha_server *server, double lx, double ly);
 void pane_layout(struct akasha_pane *pane, struct wlr_box box);
