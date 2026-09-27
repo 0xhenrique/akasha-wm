@@ -132,6 +132,68 @@ static void update_matches(struct overlay *o) {
 	o->selected = (!o->query[0] && o->n_matches > 1 && !o->commands) ? 1 : 0;
 }
 
+/* ibuffer-style: marks by buffer name, so they survive the list changing */
+
+static long mark_find(struct overlay *o, const char *name) {
+	for (size_t i = 0; i < o->n_marks; i++) {
+		if (strcmp(o->marks[i], name) == 0) {
+			return i;
+		}
+	}
+	return -1;
+}
+
+static void mark_drop(struct overlay *o, size_t i) {
+	free(o->marks[i]);
+	o->marks[i] = o->marks[--o->n_marks];
+}
+
+static void marks_clear(struct overlay *o) {
+	while (o->n_marks > 0) {
+		mark_drop(o, o->n_marks - 1);
+	}
+	free(o->marks);
+	o->marks = NULL;
+}
+
+static void mark_toggle(struct overlay *o, const char *name) {
+	long i = mark_find(o, name);
+	if (i >= 0) {
+		mark_drop(o, i);
+		return;
+	}
+	o->marks = realloc(o->marks, (o->n_marks + 1) * sizeof(*o->marks));
+	o->marks[o->n_marks++] = strdup(name);
+}
+
+/* Buffers that went away lose their marks */
+static void marks_prune(struct overlay *o) {
+	for (size_t i = o->n_marks; i-- > 0;) {
+		bool found = false;
+		for (size_t j = 0; j < o->n_names && !found; j++) {
+			found = strcmp(o->names[j], o->marks[i]) == 0;
+		}
+		if (!found) {
+			mark_drop(o, i);
+		}
+	}
+}
+
+/* C-k / C-S-k: close (or kill!) the marked buffers, else the selected one */
+static void close_buffers(struct overlay *o, bool force) {
+	const char *verb = force ? "kill!" : "close";
+	char cmd[600];
+	if (o->n_marks == 0 && o->n_matches > 0) {
+		snprintf(cmd, sizeof(cmd), "%s %s", verb, o->names[o->matches[o->selected]]);
+		ipc_request(o, cmd, NULL, NULL);
+	}
+	for (size_t i = 0; i < o->n_marks; i++) {
+		snprintf(cmd, sizeof(cmd), "%s %s", verb, o->marks[i]);
+		ipc_request(o, cmd, NULL, NULL);
+	}
+	marks_clear(o);
+}
+
 static void refresh_names(struct overlay *o) {
 	for (size_t i = 0; i < o->n_names; i++) {
 		free(o->names[i]);
@@ -158,6 +220,9 @@ static void refresh_names(struct overlay *o) {
 				o->titles[i] = tab2 + 1;
 			}
 		}
+	}
+	if (!o->commands) {
+		marks_prune(o);
 	}
 	update_matches(o);
 }
@@ -397,7 +462,10 @@ void render(struct overlay *o) {
 		size_t idx = o->matches[i];
 		const char *tag = o->commands ? (o->states[idx][0] ? o->states[idx] : NULL) :
 			strcmp(o->states[idx], "hidden") ? o->states[idx] : NULL;
-		draw_buffer_row(cr, o->names[idx], o->titles[idx], tag,
+		char shown[300];
+		snprintf(shown, sizeof(shown), "%s%s", !o->commands && mark_find(o, o->names[idx]) >= 0 ?
+			"● " : "", o->names[idx]);
+		draw_buffer_row(cr, shown, o->titles[idx], tag,
 			i == o->selected && o->column == 0, x0, y, col_w, buf_row_h);
 		if (o->n_buffer_rects < ROWS_MAX) {
 			o->buffer_rects[o->n_buffer_rects++] = (struct rect){ x0, y, col_w, buf_row_h, i };
@@ -443,8 +511,8 @@ void render(struct overlay *o) {
 		hint = "Enter rename    empty = automatic name    Esc cancel";
 	} else if (o->column == 0 && o->n_matches) {
 		hint = o->n_shelf ?
-			"Enter switch    C-o other pane    C-r rename    → shelf    Esc close" :
-			"Enter switch    C-o other pane    Tab / ↑↓ select    C-r rename    Esc close";
+			"Enter switch    C-o other pane    C-r rename    C-SPC mark    C-k close    → shelf    Esc close" :
+			"Enter switch    C-o other pane    C-r rename    C-SPC mark    C-k close    Esc close";
 	}
 	if (o->commands) {
 		hint = "Enter run    type an argument after the name    Tab / ↑↓ select    Esc close";
@@ -528,6 +596,7 @@ static void show(struct overlay *o, bool commands, bool other) {
 	o->renaming = false;
 	o->commands = commands;
 	o->other = other;
+	marks_clear(o);
 	o->message[0] = '\0';
 	refresh_names(o);
 	o->surface = wl_compositor_create_surface(o->compositor);
@@ -559,6 +628,7 @@ void hide(struct overlay *o) {
 		return;
 	}
 	stop_repeat(o);
+	marks_clear(o);
 	clock_arm(o, false);
 	zwlr_layer_surface_v1_destroy(o->layer_surface);
 	wl_surface_destroy(o->surface);
@@ -826,6 +896,19 @@ static void handle_key(struct overlay *o, uint32_t keycode) {
 	}
 	if (sym == XKB_KEY_Escape || (ctrl && sym == XKB_KEY_g)) {
 		hide(o);
+		return;
+	}
+	/* ibuffer: C-SPC marks and moves on, C-k closes, C-S-k kill!s (marked, else selected) */
+	if (ctrl && sym == XKB_KEY_space && !o->renaming && !o->commands && !shelf && o->n_matches) {
+		mark_toggle(o, o->names[o->matches[o->selected]]);
+		o->selected = (o->selected + 1) % o->n_matches;
+		render(o);
+		return;
+	}
+	if (ctrl && (sym == XKB_KEY_k || sym == XKB_KEY_K) && !o->renaming && !o->commands &&
+			!shelf && o->n_matches) {
+		close_buffers(o, sym == XKB_KEY_K);
+		render(o);
 		return;
 	}
 	/* C-o: the selected buffer in the other pane */
