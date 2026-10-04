@@ -503,7 +503,16 @@ void render(struct overlay *o) {
 	o->n_shelf_rects = 0;
 	if (with_shelf) {
 		int sy = top;
-		draw_text(cr, font_prompt, "Shelf", color_dim, sx, sy, shelf_w, NULL, &th);
+		/* the search replaces the title while typing */
+		bool searching = o->column == 1 && o->shelf_query[0];
+		int qw = 0;
+		draw_text(cr, font_prompt, searching ? o->shelf_query : "Shelf",
+			searching ? color_fg : color_dim, sx, sy, shelf_w, &qw, &th);
+		if (o->column == 1) {
+			set_color(cr, color_fg);
+			cairo_rectangle(cr, sx + (searching ? qw : 0) + 2, sy + 4, 2, th - 8);
+			cairo_fill(cr);
+		}
 		sy += th + 12;
 		set_color(cr, color_dim);
 		cairo_rectangle(cr, sx, sy, shelf_w, 1);
@@ -519,19 +528,23 @@ void render(struct overlay *o) {
 				sx + (shelf_w - tw) / 2, sy + panel_h - th - 12, 0, NULL, NULL);
 		}
 		int shelf_rows = panel_h / row_h - (o->dnd_over ? 1 : 0);
+		size_t view[SHELF_MAX], n_view = shelf_view(o, view);
+		if (n_view == 0 && o->n_shelf > 0) {
+			draw_row(cr, "No match", NULL, false, sx, sy, shelf_w, row_h);
+		}
 		size_t sfirst = (int)o->shelf_sel >= shelf_rows ? o->shelf_sel - shelf_rows + 1 : 0;
-		for (size_t i = sfirst; i < o->n_shelf && (int)(i - sfirst) < shelf_rows; i++) {
-			draw_row(cr, o->shelf[i].label, NULL, o->column == 1 && i == o->shelf_sel,
+		for (size_t i = sfirst; i < n_view && (int)(i - sfirst) < shelf_rows; i++) {
+			draw_row(cr, o->shelf[view[i]].label, NULL, o->column == 1 && i == o->shelf_sel,
 				sx, sy, shelf_w, row_h);
-			o->shelf_rects[o->n_shelf_rects++] = (struct rect){ sx, sy, shelf_w, row_h, i };
+			o->shelf_rects[o->n_shelf_rects++] = (struct rect){ sx, sy, shelf_w, row_h, view[i] };
 			sy += row_h;
 		}
 	}
 
 	const char *hint = o->column == 1 ?
-		"Enter copy    drag to drop into a buffer    Del remove    ← buffers    Esc close" :
+		"Enter copy    type to search    drag into a buffer    Del remove    ← buffers    Esc close" :
 		o->n_matches || !o->query[0] ?
-		(o->n_shelf ? "Enter switch    Tab / ↑↓ select    → shelf    Esc close" :
+		(o->n_shelf ? "Enter switch    Tab / ↑↓ select    → or C-s shelf    Esc close" :
 			"Enter switch    Tab / ↑↓ select    Esc close") :
 		"Enter run    Esc close";
 	if (o->renaming) {
@@ -542,7 +555,7 @@ void render(struct overlay *o) {
 		hint = "Enter open (switches to it if running)    S-Enter new window    Esc close";
 	} else if (o->column == 0 && o->n_matches) {
 		hint = o->n_shelf ?
-			"Enter switch    C-o other pane    C-r rename    C-SPC mark    C-k close    → shelf    Esc close" :
+			"Enter switch    C-o other pane    C-r rename    C-SPC mark    C-k close    C-s shelf    Esc close" :
 			"Enter switch    C-o other pane    C-r rename    C-SPC mark    C-k close    Esc close";
 	}
 	if (o->commands) {
@@ -627,6 +640,7 @@ static void show(struct overlay *o, bool commands, bool other) {
 	o->query[0] = '\0';
 	o->column = 0;
 	o->shelf_sel = 0;
+	o->shelf_query[0] = '\0';
 	o->renaming = false;
 	o->commands = commands;
 	o->other = other;
@@ -900,7 +914,11 @@ static void activate(struct overlay *o, bool shift) {
 	if (o->renaming) {
 		rename_finish(o);
 	} else if (o->column == 1) {
-		shelf_set_clipboard(o, o->shelf_sel);
+		size_t view[SHELF_MAX];
+		if (o->shelf_sel >= shelf_view(o, view)) {
+			return;
+		}
+		shelf_set_clipboard(o, view[o->shelf_sel]);
 		hide(o);
 	} else if (row_count(o) > 0) {
 		activate_row(o, o->selected, shift);
@@ -937,7 +955,8 @@ static void handle_key(struct overlay *o, uint32_t keycode) {
 	bool shelf = o->column == 1;
 	bool shift = xkb_state_mod_name_is_active(o->xkb_state,
 		XKB_MOD_NAME_SHIFT, XKB_STATE_MODS_EFFECTIVE) > 0;
-	size_t n = shelf ? o->n_shelf : (row_count(o) ? row_count(o) : 1);
+	size_t view[SHELF_MAX], n_view = shelf_view(o, view);
+	size_t n = shelf ? n_view : (row_count(o) ? row_count(o) : 1);
 	/* buffer actions need a buffer row selected, not an app or Run */
 	bool on_buffer = !o->renaming && !o->commands && !shelf && o->selected < o->n_matches;
 	size_t *sel = shelf ? &o->shelf_sel : &o->selected;
@@ -982,6 +1001,35 @@ static void handle_key(struct overlay *o, uint32_t keycode) {
 		render(o);
 		return;
 	}
+	/* C-s: search the shelf, like isearch */
+	if (ctrl && sym == XKB_KEY_s && o->n_shelf > 0 && !o->renaming && !o->commands) {
+		o->column = 1;
+		render(o);
+		return;
+	}
+	/* typing in the shelf searches it */
+	if (shelf && (sym == XKB_KEY_BackSpace || (ctrl && sym == XKB_KEY_u))) {
+		if (ctrl) {
+			o->shelf_query[0] = '\0';
+		} else {
+			query_backspace(o->shelf_query);
+		}
+		o->shelf_sel = 0;
+		render(o);
+		return;
+	}
+	if (shelf && !ctrl) {
+		char utf8[16];
+		int len = xkb_state_key_get_utf8(o->xkb_state, keycode, utf8, sizeof(utf8));
+		size_t qlen = strlen(o->shelf_query);
+		if (len > 0 && (unsigned char)utf8[0] >= 0x20 && utf8[0] != 0x7f &&
+				qlen + len < sizeof(o->shelf_query)) {
+			memcpy(o->shelf_query + qlen, utf8, len + 1);
+			o->shelf_sel = 0;
+			render(o);
+			return;
+		}
+	}
 	if (sym == XKB_KEY_Return || sym == XKB_KEY_KP_Enter) {
 		activate(o, shift);
 		return;
@@ -994,8 +1042,12 @@ static void handle_key(struct overlay *o, uint32_t keycode) {
 		o->column = 1;
 	} else if (sym == XKB_KEY_Left) {
 		o->column = 0;
+		o->shelf_query[0] = '\0';
+		o->shelf_sel = 0;
 	} else if (shelf && (sym == XKB_KEY_Delete || (ctrl && sym == XKB_KEY_d))) {
-		shelf_remove(o, o->shelf_sel);
+		if (o->shelf_sel < n_view) {
+			shelf_remove(o, view[o->shelf_sel]);
+		}
 	} else if (sym == XKB_KEY_BackSpace) {
 		o->column = 0;
 		if (ctrl) {

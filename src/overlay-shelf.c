@@ -5,6 +5,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <time.h>
 #include <unistd.h>
 #include "overlay.h"
@@ -330,7 +331,8 @@ void shelf_remove(struct overlay *o, size_t index) {
 	memmove(&o->shelf[index], &o->shelf[index + 1],
 		(o->n_shelf - index - 1) * sizeof(struct item));
 	memset(&o->shelf[--o->n_shelf], 0, sizeof(struct item));
-	if (o->shelf_sel >= o->n_shelf && o->shelf_sel > 0) {
+	size_t view[SHELF_MAX];
+	if (o->shelf_sel >= shelf_view(o, view) && o->shelf_sel > 0) {
 		o->shelf_sel--;
 	}
 	if (o->n_shelf == 0) {
@@ -631,4 +633,29 @@ void shelf_init(struct overlay *o) {
 		o->dc_device = ext_data_control_manager_v1_get_data_device(o->dcm, o->seat);
 		ext_data_control_device_v1_add_listener(o->dc_device, &dc_device_listener, o);
 	}
+}
+
+/* Case-insensitive search in a buffer that needn't end in a NUL */
+static bool contains(const char *data, size_t len, const char *q) {
+	size_t qlen = strlen(q);
+	for (size_t i = 0; qlen <= len && i <= len - qlen; i++) {
+		if (strncasecmp(data + i, q, qlen) == 0) {
+			return true;
+		}
+	}
+	return false;
+}
+
+/* The items shown: those matching the shelf search in their label or, for
+ * text, anywhere in the text. Returns how many, their indices in out. */
+size_t shelf_view(struct overlay *o, size_t out[SHELF_MAX]) {
+	size_t n = 0;
+	for (size_t i = 0; i < o->n_shelf; i++) {
+		const struct item *item = &o->shelf[i];
+		if (!o->shelf_query[0] || contains(item->label, strlen(item->label), o->shelf_query) ||
+				(is_text(item->mime) && contains(item->data, item->len, o->shelf_query))) {
+			out[n++] = i;
+		}
+	}
+	return n;
 }

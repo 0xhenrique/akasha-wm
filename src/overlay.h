@@ -137,7 +137,8 @@ struct overlay {
 
 	struct item shelf[SHELF_MAX];
 	size_t n_shelf;
-	size_t shelf_sel;
+	size_t shelf_sel; /* in the items shown (shelf_view) */
+	char shelf_query[256]; /* typed while in the shelf: searches it */
 	int column; /* 0 buffers, 1 shelf */
 	struct ext_data_control_source_v1 *clip_source;
 	struct item clip_item;
@@ -187,5 +188,6 @@ size_t shelf_pollfds(struct overlay *o, struct pollfd *fds);
 int shelf_poll_timeout(struct overlay *o);
 void shelf_dispatch(struct overlay *o, const struct pollfd *fds, size_t n);
 void shelf_finish(struct overlay *o);
+size_t shelf_view(struct overlay *o, size_t out[SHELF_MAX]);
 
 #endif
