@@ -116,12 +116,13 @@ wayland_client = dependency('wayland-client')
 
 overlay_exe = executable(
 	'akasha-overlay',
-	['src/overlay.c', 'src/overlay-shelf.c', 'src/overlay-apps.c'] + client_protocol_src,
+	['src/overlay.c', 'src/overlay-shelf.c', 'src/overlay-apps.c', 'src/status.c'] + client_protocol_src,
 	dependencies: [
 		wayland_client,
 		dependency('wayland-cursor'),
 		dependency('cairo'),
 		dependency('pangocairo'),
+		dependency('dl', required: false),
 		xkbcommon,
 	],
 	install: true,

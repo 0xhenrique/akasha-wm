@@ -433,6 +433,10 @@ void render(struct overlay *o) {
 	strftime(clock, sizeof(clock), "%H:%M   %a %d %b", localtime(&now));
 	draw_text(cr, font_list, clock, NULL, 0, 0, 0, &tw, &th);
 	draw_text(cr, font_list, clock, color_dim, w - margin - tw, margin / 2, 0, NULL, NULL);
+	if (o->status_text[0]) {
+		draw_text(cr, font_list, o->status_text, color_dim, margin, margin / 2,
+			w - 3 * margin - tw, NULL, NULL);
+	}
 
 	if (o->renaming) {
 		char label[300];
@@ -607,8 +611,11 @@ static const struct wl_surface_listener surface_listener = {
 static void clock_arm(struct overlay *o, bool on) {
 	struct itimerspec spec = { 0 };
 	if (on) {
+		/* CPU use is measured between ticks; the first one has nothing yet */
+		o->status.have_cpu = false;
+		status_format(&o->status, "/", o->status_text, sizeof(o->status_text));
 		spec.it_value.tv_sec = 1;
-		spec.it_interval.tv_sec = 15;
+		spec.it_interval.tv_sec = 2;
 	}
 	timerfd_settime(o->clock_fd, 0, &spec, NULL);
 }
@@ -1433,6 +1440,7 @@ int main(void) {
 		}
 		if (fds[3].revents & POLLIN &&
 				read(o.clock_fd, &count, sizeof(count)) == sizeof(count)) {
+			status_format(&o.status, "/", o.status_text, sizeof(o.status_text));
 			render(&o);
 		}
 		if (fds[4].revents & POLLIN &&
@@ -1444,6 +1452,7 @@ int main(void) {
 
 	shelf_finish(&o);
 	apps_finish(&o);
+	status_finish(&o.status);
 	hint_hide(&o);
 	hide(&o);
 	wl_display_disconnect(o.display);

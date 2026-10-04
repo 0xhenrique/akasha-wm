@@ -11,6 +11,7 @@
 #include <xkbcommon/xkbcommon.h>
 #include "ext-data-control-v1-client-protocol.h"
 #include "wlr-layer-shell-unstable-v1-client-protocol.h"
+#include "status.h"
 
 #define LENGTH(a) (sizeof(a) / sizeof((a)[0]))
 #define SHELF_MAX 20
@@ -87,7 +88,9 @@ struct overlay {
 	int width, height, scale;
 	bool visible;
 	struct buffer buffers[2];
-	int clock_fd;
+	int clock_fd; /* also refreshes the status line */
+	struct status status;
+	char status_text[256];
 
 	struct wl_cursor_theme *cursor_theme;
 	struct wl_surface *cursor_surface;
