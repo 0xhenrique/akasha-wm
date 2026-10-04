@@ -207,6 +207,13 @@ void buffer_list_log(struct akasha_server *server, const Arg *arg) {
 	}
 }
 
+/* Empties the overlay's shelf (it keeps copies, passwords too); locking does it */
+void shelf_clear(struct akasha_server *server, const Arg *arg) {
+	const char *f[] = { "shelf", "clear" };
+	ipc_event(server, f, 2);
+	alog("shelf cleared");
+}
+
 void quit(struct akasha_server *server, const Arg *arg) {
 	wl_display_terminate(server->wl_display);
 }
@@ -218,6 +225,7 @@ static const struct action actions[] = {
 	{ "toggle", buffer_toggle },
 	{ "kill", buffer_kill },
 	{ "kill!", buffer_kill_force },
+	{ "shelf-clear", shelf_clear },
 	{ "fullscreen", buffer_fullscreen },
 	{ "overlay", overlay_toggle },
 	{ "quit", quit },

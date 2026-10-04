@@ -482,6 +482,14 @@ static bool parse_line(struct akasha_server *server, struct akasha_config *c, ch
 		c->cursor_size = n;
 		return true;
 	}
+	if (strcmp(cmd, "shelf") == 0) {
+		/* shelf keep-on-lock | clear-on-lock */
+		if (strcmp(rest, "keep-on-lock") != 0 && strcmp(rest, "clear-on-lock") != 0) {
+			return false;
+		}
+		c->shelf_keep_on_lock = strcmp(rest, "keep-on-lock") == 0;
+		return true;
+	}
 	if (strcmp(cmd, "repeat") == 0) {
 		return sscanf(rest, "%d %d", &c->repeat_rate, &c->repeat_delay) == 2;
 	}

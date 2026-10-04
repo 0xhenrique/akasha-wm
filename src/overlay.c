@@ -1353,6 +1353,11 @@ static void handle_event_line(struct overlay *o, const char *line) {
 		hint_update(o, line);
 		return;
 	}
+	if (strcmp(line, "shelf\tclear") == 0) {
+		shelf_clear_all(o);
+		render(o);
+		return;
+	}
 	if (strcmp(line, "chord-end") == 0) {
 		hint_hide(o);
 		return;

@@ -659,3 +659,25 @@ size_t shelf_view(struct overlay *o, size_t out[SHELF_MAX]) {
 	}
 	return n;
 }
+
+/* Locking (or shelf-clear) empties the shelf: it holds every copy, passwords
+ * too. A copy still being read is dropped, and a clipboard we were serving
+ * from the shelf goes with it. */
+void shelf_clear_all(struct overlay *o) {
+	while (o->n_shelf > 0) {
+		shelf_remove(o, o->n_shelf - 1);
+	}
+	o->shelf_sel = 0;
+	o->shelf_query[0] = '\0';
+	for (size_t j = 0; j < LENGTH(o->transfers); j++) {
+		struct transfer *t = &o->transfers[j];
+		if (t->fd >= 0 && !t->writing && !t->dnd_offer) {
+			transfer_end(o, t, false);
+		}
+	}
+	if (o->clip_source) {
+		ext_data_control_source_v1_destroy(o->clip_source);
+		o->clip_source = NULL;
+		item_free(&o->clip_item);
+	}
+}

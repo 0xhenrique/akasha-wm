@@ -156,6 +156,9 @@ static void handle_new_lock(struct wl_listener *listener, void *data) {
 	server->lock = lock;
 	server->locked = true;
 	idle_inhibit_update(server); /* nothing behind the lock counts */
+	if (!server->config.shelf_keep_on_lock) {
+		shelf_clear(server, NULL);
+	}
 	server->new_lock_surface.notify = handle_new_lock_surface;
 	wl_signal_add(&lock->events.new_surface, &server->new_lock_surface);
 	server->lock_unlock.notify = handle_unlock;

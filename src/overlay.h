@@ -189,5 +189,6 @@ int shelf_poll_timeout(struct overlay *o);
 void shelf_dispatch(struct overlay *o, const struct pollfd *fds, size_t n);
 void shelf_finish(struct overlay *o);
 size_t shelf_view(struct overlay *o, size_t out[SHELF_MAX]);
+void shelf_clear_all(struct overlay *o);
 
 #endif

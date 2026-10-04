@@ -84,6 +84,7 @@ struct akasha_config {
 	char *cursor_theme; /* NULL: XCURSOR_THEME */
 	int cursor_size;    /* 0: XCURSOR_SIZE or 24 */
 	enum { XWAYLAND_LAZY, XWAYLAND_EAGER, XWAYLAND_OFF } xwayland;
+	bool shelf_keep_on_lock; /* else locking empties the overlay's shelf */
 	struct output_config *outputs;
 	size_t n_outputs;
 	struct input_config *inputs;
@@ -408,6 +409,7 @@ void kills_finish(struct akasha_server *server);
 void buffer_fullscreen(struct akasha_server *server, const Arg *arg);
 void buffer_list_log(struct akasha_server *server, const Arg *arg);
 void quit(struct akasha_server *server, const Arg *arg);
+void shelf_clear(struct akasha_server *server, const Arg *arg);
 void overlay_toggle(struct akasha_server *server, const Arg *arg);
 void reload(struct akasha_server *server, const Arg *arg);
 const struct action *action_find(const char *name);
