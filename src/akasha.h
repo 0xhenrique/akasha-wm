@@ -101,6 +101,8 @@ struct akasha_server {
 	struct wlr_session *session;
 	struct wlr_renderer *renderer;
 	struct wlr_allocator *allocator;
+	struct wlr_ext_foreign_toplevel_list_v1 *foreign_toplevels;
+	struct wl_listener capture_request;
 	struct wlr_compositor *compositor;
 
 	struct wlr_scene *scene;
@@ -301,6 +303,9 @@ struct akasha_view {
 #endif
 	struct wlr_scene_tree *scene_tree;
 	struct wlr_xdg_toplevel_decoration_v1 *decoration;
+	struct wlr_ext_foreign_toplevel_handle_v1 *toplevel; /* in the toplevel list (toplevels.c) */
+	struct wlr_scene *capture_scene; /* its surfaces alone, for capturing it */
+	struct wlr_ext_image_capture_source_v1 *capture_source;
 
 	bool mapped;
 	bool is_dialog;
@@ -517,6 +522,14 @@ void layers_list(struct akasha_server *server,
 /* session.c */
 void session_init(struct akasha_server *server);
 void session_finish(struct akasha_server *server);
+
+/* toplevels.c */
+void toplevels_init(struct akasha_server *server);
+void toplevels_finish(struct akasha_server *server);
+void toplevel_add(struct akasha_view *view);
+void toplevel_update(struct akasha_view *view);
+void toplevel_remove(struct akasha_view *view);
+const char *toplevel_identifier(struct akasha_view *view);
 bool session_locked(struct akasha_server *server);
 void session_lock_arrange(struct akasha_server *server);
 void session_lock_refocus(struct akasha_server *server);

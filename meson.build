@@ -73,6 +73,9 @@ foreach name, xml : {
 	'wlr-layer-shell-unstable-v1': layer_shell_xml,
 	'xdg-shell': xdg_shell_xml,
 	'ext-data-control-v1': ext_data_control_xml,
+	'ext-foreign-toplevel-list-v1': wl_protocol_dir / 'staging/ext-foreign-toplevel-list/ext-foreign-toplevel-list-v1.xml',
+	'ext-image-capture-source-v1': wl_protocol_dir / 'staging/ext-image-capture-source/ext-image-capture-source-v1.xml',
+	'ext-image-copy-capture-v1': wl_protocol_dir / 'staging/ext-image-copy-capture/ext-image-copy-capture-v1.xml',
 }
 	client_protocol_src += custom_target(name + '-client-header',
 		input: xml,
@@ -102,6 +105,7 @@ akasha_exe = executable(
 		'src/output.c',
 		'src/pane.c',
 		'src/session.c',
+		'src/toplevels.c',
 		'src/supervise.c',
 		'src/view.c',
 		'src/xdg.c',

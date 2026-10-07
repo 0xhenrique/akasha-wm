@@ -94,6 +94,7 @@ static void handle_destroy(struct wl_listener *listener, void *data) {
 	/* When the toplevel goes first (client crash, kill), wlroots destroys the
 	 * decoration after this, from its own listener */
 	decoration_detach(view);
+	toplevel_remove(view); /* normally gone at unmap already */
 	free(view->name);
 	free(view->custom_name);
 	free(view);

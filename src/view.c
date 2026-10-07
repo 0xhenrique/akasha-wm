@@ -736,10 +736,12 @@ static void view_detach(struct akasha_view *view) {
 void view_handle_map(struct akasha_view *view) {
 	view->mapped = true;
 	view_attach(view, true);
+	toplevel_add(view);
 }
 
 void view_handle_unmap(struct akasha_view *view) {
 	struct akasha_server *server = view->server;
+	toplevel_remove(view);
 	bool was_buffer = !view->is_dialog;
 	struct akasha_pane *pane = view->pane;
 	view->mapped = false;
@@ -770,6 +772,7 @@ void view_handle_unmap(struct akasha_view *view) {
 
 void view_handle_set_title(struct wl_listener *listener, void *data) {
 	struct akasha_view *view = wl_container_of(listener, view, set_title);
+	toplevel_update(view);
 	if (view->mapped && !view->is_dialog) {
 		const char *title = view_title(view);
 		const char *f[] = { "title", view->name, title ? title : "" };
@@ -779,6 +782,7 @@ void view_handle_set_title(struct wl_listener *listener, void *data) {
 
 void view_handle_set_app_id(struct wl_listener *listener, void *data) {
 	struct akasha_view *view = wl_container_of(listener, view, set_app_id);
+	toplevel_update(view);
 	if (view->mapped && !view->is_dialog) {
 		buffer_update_name(view);
 	}

@@ -214,6 +214,7 @@ int main(int argc, char *argv[]) {
 	server.layer_drag = wlr_scene_tree_create(&server.scene->tree);
 	server.bg = wlr_scene_rect_create(server.layer_bg, 0, 0, server.config.bgcolor);
 	session_init(&server);
+	toplevels_init(&server);
 
 	wl_list_init(&server.buffers);
 	wl_list_init(&server.dialogs);
@@ -290,6 +291,7 @@ int main(int argc, char *argv[]) {
 	xdg_finish(&server);
 	layer_finish(&server);
 	session_finish(&server);
+	toplevels_finish(&server);
 	constraint_finish(&server);
 	input_finish(&server);
 	output_finish(&server);

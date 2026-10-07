@@ -144,6 +144,7 @@ static void handle_destroy(struct wl_listener *listener, void *data) {
 	wl_list_remove(&view->set_geometry.link);
 	wl_list_remove(&view->map_request.link);
 
+	toplevel_remove(view); /* normally gone at unmap already */
 	view_release_children(view);
 	if (view->server->focused == view) {
 		view->server->focused = NULL;

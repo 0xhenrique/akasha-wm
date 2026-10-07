@@ -145,8 +145,8 @@ static void handle_command(struct ipc_client *client, char *line) {
 			const char *f[] = { view->name,
 				view == current ? "current" : view->pane ? "visible" :
 				view->is_new ? "new" : "hidden",
-				title ? title : "", app_id ? app_id : "" };
-			client_send(client, f, 4);
+				title ? title : "", app_id ? app_id : "", toplevel_identifier(view) };
+			client_send(client, f, 5);
 		}
 		reply_ok(client);
 		return;
