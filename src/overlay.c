@@ -1404,6 +1404,13 @@ static void handle_event_line(struct overlay *o, const char *line) {
 		hint_update(o, line);
 		return;
 	}
+	/* akasha checking we're alive: a hung overlay gets restarted */
+	if (strncmp(line, "ping\t", 5) == 0) {
+		char cmd[64];
+		snprintf(cmd, sizeof(cmd), "pong %.32s", line + 5);
+		ipc_request(o, cmd, NULL, NULL);
+		return;
+	}
 	if (strcmp(line, "shelf\tclear") == 0) {
 		shelf_clear_all(o);
 		render(o);

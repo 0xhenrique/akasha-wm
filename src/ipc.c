@@ -22,6 +22,7 @@ struct ipc_client {
 	char *out;
 	size_t out_len, out_cap;
 	bool subscribed;
+	pid_t pid; /* of the peer, from SO_PEERCRED; 0 unknown */
 	bool dead;
 };
 
@@ -232,6 +233,11 @@ static void handle_command(struct ipc_client *client, char *line) {
 		reply_ok(client);
 		return;
 	}
+	if (strcmp(line, "pong") == 0) {
+		overlay_pong(server, arg ? arg : "");
+		reply_ok(client);
+		return;
+	}
 	if (strcmp(line, "subscribe") == 0) {
 		client->subscribed = true;
 		reply_ok(client);
@@ -316,6 +322,11 @@ static int handle_accept(int fd, uint32_t mask, void *data) {
 	}
 	client->server = server;
 	client->fd = cfd;
+	struct ucred cred;
+	socklen_t len = sizeof(cred);
+	if (getsockopt(cfd, SOL_SOCKET, SO_PEERCRED, &cred, &len) == 0) {
+		client->pid = cred.pid;
+	}
 	client->source = wl_event_loop_add_fd(wl_display_get_event_loop(server->wl_display),
 		cfd, WL_EVENT_READABLE, handle_client_event, client);
 	wl_list_insert(&server->ipc_clients, &client->link);
@@ -331,6 +342,21 @@ void ipc_event(struct akasha_server *server, const char *const *fields, size_t n
 			client_reap(client);
 		}
 	}
+}
+
+/* An event for the subscribers of one process only (the overlay's pings) */
+bool ipc_event_to(struct akasha_server *server, pid_t pid, const char *const *fields, size_t n) {
+	bool sent = false;
+	struct ipc_client *client, *tmp;
+	wl_list_for_each_safe(client, tmp, &server->ipc_clients, link) {
+		if (client->subscribed && !client->dead && client->pid == pid) {
+			sent = true;
+			client_send(client, fields, n);
+			client_flush(client);
+			client_reap(client);
+		}
+	}
+	return sent;
 }
 
 bool ipc_init(struct akasha_server *server, const char *wayland_display) {

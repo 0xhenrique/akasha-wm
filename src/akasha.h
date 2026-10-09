@@ -221,6 +221,9 @@ struct akasha_server {
 	struct wl_event_source *overlay_timer;
 	int overlay_failures;
 	time_t overlay_started;
+	struct wl_event_source *overlay_ping_timer; /* notices a hung overlay */
+	uint32_t overlay_ping_token;
+	time_t overlay_ping_sent; /* 0: no ping waiting for its pong */
 
 	uint32_t modkey;
 	bool modkey_forced; /* -m given, the config file can't override it */
@@ -395,6 +398,7 @@ bool constraint_apply(struct akasha_server *server, double *dx, double *dy);
 void child_reset_signals(void);
 void overlay_start(struct akasha_server *server);
 void overlay_stop(struct akasha_server *server);
+void overlay_pong(struct akasha_server *server, const char *token);
 
 /* actions.c */
 void spawn(struct akasha_server *server, const Arg *arg);
@@ -541,6 +545,7 @@ void session_relative_motion(struct akasha_server *server, uint32_t time_msec,
 bool ipc_init(struct akasha_server *server, const char *wayland_display);
 void ipc_finish(struct akasha_server *server);
 void ipc_event(struct akasha_server *server, const char *const *fields, size_t n);
+bool ipc_event_to(struct akasha_server *server, pid_t pid, const char *const *fields, size_t n);
 
 /* output.c */
 void output_init(struct akasha_server *server);
