@@ -10,6 +10,9 @@
 #include <wayland-cursor.h>
 #include <xkbcommon/xkbcommon.h>
 #include "ext-data-control-v1-client-protocol.h"
+#include "ext-foreign-toplevel-list-v1-client-protocol.h"
+#include "ext-image-capture-source-v1-client-protocol.h"
+#include "ext-image-copy-capture-v1-client-protocol.h"
 #include "wlr-layer-shell-unstable-v1-client-protocol.h"
 #include "status.h"
 
@@ -18,6 +21,8 @@
 #define ITEM_MAX (16 << 20)
 #define ROWS_MAX 64
 #define HINT_MAX 48
+#define PREVIEW_MAX_W 480 /* logical size the preview is kept at */
+#define PREVIEW_MAX_H 300
 
 struct buffer {
 	struct wl_buffer *wl;
@@ -42,6 +47,12 @@ struct app {
 	char *comment;
 	char *exec; /* a shell command, field codes removed */
 	char *wmclass;
+};
+
+/* A window in ext-foreign-toplevel-list (overlay-preview.c) */
+struct ov_toplevel {
+	struct ext_foreign_toplevel_handle_v1 *handle;
+	char identifier[64];
 };
 
 struct rect {
@@ -82,6 +93,9 @@ struct overlay {
 	struct wl_data_device *data_device;
 	struct ext_data_control_manager_v1 *dcm;
 	struct ext_data_control_device_v1 *dc_device;
+	struct ext_foreign_toplevel_list_v1 *toplevel_list;
+	struct ext_foreign_toplevel_image_capture_source_manager_v1 *source_mgr;
+	struct ext_image_copy_capture_manager_v1 *copy_mgr;
 
 	struct wl_surface *surface;
 	struct zwlr_layer_surface_v1 *layer_surface;
@@ -117,6 +131,7 @@ struct overlay {
 	char **states;
 	char **titles;
 	char **app_ids; /* of each buffer, to find an app's buffers */
+	char **idents; /* of each buffer, its ext-foreign-toplevel identifier */
 	bool renaming;
 	bool commands; /* M-x: the list is actions, Enter runs one */
 	bool other; /* Enter shows the buffer in the other pane */
@@ -153,6 +168,24 @@ struct overlay {
 	struct rect shelf_rects[SHELF_MAX];
 	size_t n_shelf_rects;
 
+	/* preview of the selected buffer (overlay-preview.c) */
+	struct ov_toplevel *toplevels;
+	size_t n_toplevels;
+	struct ext_foreign_toplevel_handle_v1 *pv_handle;
+	char pv_ident[64]; /* being captured */
+	struct ext_image_capture_source_v1 *pv_source;
+	struct ext_image_copy_capture_session_v1 *pv_session;
+	struct ext_image_copy_capture_frame_v1 *pv_frame;
+	int pv_w, pv_h;
+	uint32_t pv_format;
+	bool pv_ready; /* buffer constraints known */
+	struct wl_buffer *pv_buffer;
+	void *pv_data;
+	size_t pv_size;
+	cairo_surface_t *preview; /* the last picture, scaled down */
+	int preview_scale;
+	char preview_ident[64]; /* whose picture it is */
+
 	/* which-key: what can follow a key sequence typed halfway (overlay.c) */
 	struct wl_surface *hint_surface;
 	struct zwlr_layer_surface_v1 *hint_layer;
@@ -177,6 +210,14 @@ void apps_match(struct overlay *o);
 void app_open(struct overlay *o, size_t app_index, bool new_window, char *cmd, size_t size);
 bool app_running(struct overlay *o, size_t app_index);
 void apps_finish(struct overlay *o);
+
+/* overlay-preview.c */
+void preview_init(struct overlay *o);
+void preview_want(struct overlay *o, const char *identifier);
+void preview_refresh(struct overlay *o);
+void preview_stop(struct overlay *o);
+void preview_clear(struct overlay *o);
+void preview_finish(struct overlay *o);
 
 /* overlay-shelf.c */
 void shelf_init(struct overlay *o);

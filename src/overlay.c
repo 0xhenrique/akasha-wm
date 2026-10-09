@@ -212,14 +212,17 @@ static void refresh_names(struct overlay *o) {
 	ipc_request(o, o->commands ? "actions" : "list", &o->names, &o->n_names);
 	free(o->titles);
 	free(o->app_ids);
+	free(o->idents);
 	o->states = calloc(o->n_names + 1, sizeof(char *));
 	o->titles = calloc(o->n_names + 1, sizeof(char *));
 	o->app_ids = calloc(o->n_names + 1, sizeof(char *));
+	o->idents = calloc(o->n_names + 1, sizeof(char *));
 	for (size_t i = 0; i < o->n_names; i++) {
 		/* name<TAB>state<TAB>title<TAB>app id, or for M-x name<TAB>keys */
 		o->states[i] = "hidden";
 		o->titles[i] = "";
 		o->app_ids[i] = "";
+		o->idents[i] = "";
 		char *tab = strchr(o->names[i], '\t');
 		if (tab) {
 			*tab = '\0';
@@ -234,7 +237,12 @@ static void refresh_names(struct overlay *o) {
 					o->app_ids[i] = tab3 + 1;
 					tab3 = strchr(tab3 + 1, '\t');
 					if (tab3) {
-						*tab3 = '\0'; /* later fields */
+						*tab3 = '\0';
+						o->idents[i] = tab3 + 1;
+						tab3 = strchr(tab3 + 1, '\t');
+						if (tab3) {
+							*tab3 = '\0'; /* later fields */
+						}
 					}
 				}
 			}
@@ -416,13 +424,21 @@ void render(struct overlay *o) {
 
 	int w = o->width, h = o->height;
 	int margin = 64, gap = 48, row_h = 40, tw, th;
+	/* the selected buffer's picture: right-hand column, above the shelf */
+	const char *want = "";
+	if (!o->commands && !o->renaming && o->selected < o->n_matches && o->source_mgr) {
+		want = o->idents[o->matches[o->selected]];
+	}
+	preview_want(o, want);
+	bool with_preview = want[0] != '\0';
 	bool with_shelf = o->n_shelf > 0 || o->dnd_over;
-	int shelf_w = with_shelf ? (w - 2 * margin - gap < 760 ? (w - 2 * margin - gap) * 2 / 5 : 380) : 0;
-	int col_w = w - 2 * margin - (with_shelf ? shelf_w + gap : 0);
+	bool with_side = with_shelf || with_preview;
+	int shelf_w = with_side ? (w - 2 * margin - gap < 760 ? (w - 2 * margin - gap) * 2 / 5 : 380) : 0;
+	int col_w = w - 2 * margin - (with_side ? shelf_w + gap : 0);
 	if (col_w > 820) {
 		col_w = 820;
 	}
-	int total = col_w + (with_shelf ? gap + shelf_w : 0);
+	int total = col_w + (with_side ? gap + shelf_w : 0);
 	int x0 = (w - total) / 2;
 	int sx = x0 + col_w + gap;
 	int top = h / 6;
@@ -500,9 +516,32 @@ void render(struct overlay *o) {
 		y += buf_row_h;
 	}
 
+	int side_off = 0;
+	if (with_preview) {
+		int box_h = shelf_w * 10 / 16;
+		int max_h = (h - top - 2 * margin) / (with_shelf ? 2 : 1);
+		box_h = box_h > max_h ? max_h : box_h;
+		set_color(cr, color_panel);
+		rounded_rect(cr, sx - 6, top - 6, shelf_w + 12, box_h + 12, 10);
+		cairo_fill(cr);
+		if (o->preview) {
+			double pw = cairo_image_surface_get_width(o->preview) / (double)o->preview_scale;
+			double ph = cairo_image_surface_get_height(o->preview) / (double)o->preview_scale;
+			double s = shelf_w / pw < box_h / ph ? shelf_w / pw : box_h / ph;
+			cairo_save(cr);
+			cairo_translate(cr, sx + (shelf_w - pw * s) / 2, top + (box_h - ph * s) / 2);
+			cairo_scale(cr, s / o->preview_scale, s / o->preview_scale);
+			cairo_set_source_surface(cr, o->preview, 0, 0);
+			cairo_pattern_set_filter(cairo_get_source(cr), CAIRO_FILTER_GOOD);
+			cairo_paint(cr);
+			cairo_restore(cr);
+		}
+		side_off = box_h + gap;
+	}
+
 	o->n_shelf_rects = 0;
 	if (with_shelf) {
-		int sy = top;
+		int sy = top + side_off;
 		/* the search replaces the title while typing */
 		bool searching = o->column == 1 && o->shelf_query[0];
 		int qw = 0;
@@ -517,8 +556,9 @@ void render(struct overlay *o) {
 		set_color(cr, color_dim);
 		cairo_rectangle(cr, sx, sy, shelf_w, 1);
 		cairo_fill(cr);
-		sy = list_top;
+		sy = list_top + side_off;
 		int panel_h = h - sy - 2 * margin;
+		panel_h = panel_h < row_h ? row_h : panel_h;
 		set_color(cr, o->dnd_over ? color_sel : color_panel);
 		rounded_rect(cr, sx - 6, sy - 6, shelf_w + 12, panel_h + 12, 10);
 		cairo_fill(cr);
@@ -680,6 +720,7 @@ void hide(struct overlay *o) {
 	}
 	stop_repeat(o);
 	marks_clear(o);
+	preview_clear(o);
 	clock_arm(o, false);
 	zwlr_layer_surface_v1_destroy(o->layer_surface);
 	wl_surface_destroy(o->surface);
@@ -1333,6 +1374,16 @@ static void handle_global(void *data, struct wl_registry *registry, uint32_t nam
 	} else if (strcmp(interface, wl_data_device_manager_interface.name) == 0) {
 		o->ddm = wl_registry_bind(registry, name, &wl_data_device_manager_interface,
 			min_u32(version, 3));
+	} else if (strcmp(interface, ext_foreign_toplevel_list_v1_interface.name) == 0) {
+		o->toplevel_list = wl_registry_bind(registry, name,
+			&ext_foreign_toplevel_list_v1_interface, 1);
+	} else if (strcmp(interface,
+			ext_foreign_toplevel_image_capture_source_manager_v1_interface.name) == 0) {
+		o->source_mgr = wl_registry_bind(registry, name,
+			&ext_foreign_toplevel_image_capture_source_manager_v1_interface, 1);
+	} else if (strcmp(interface, ext_image_copy_capture_manager_v1_interface.name) == 0) {
+		o->copy_mgr = wl_registry_bind(registry, name,
+			&ext_image_copy_capture_manager_v1_interface, 1);
 	} else if (strcmp(interface, ext_data_control_manager_v1_interface.name) == 0) {
 		o->dcm = wl_registry_bind(registry, name, &ext_data_control_manager_v1_interface, 1);
 	}
@@ -1442,6 +1493,7 @@ int main(void) {
 		return 1;
 	}
 	shelf_init(&o);
+	preview_init(&o);
 	o.ipc_fd = subscribe(o.socket_path);
 	if (o.ipc_fd < 0) {
 		fprintf(stderr, "akasha-overlay: cannot subscribe to %s\n", o.socket_path);
@@ -1498,6 +1550,7 @@ int main(void) {
 		if (fds[3].revents & POLLIN &&
 				read(o.clock_fd, &count, sizeof(count)) == sizeof(count)) {
 			status_format(&o.status, "/", o.status_text, sizeof(o.status_text));
+			preview_refresh(&o);
 			render(&o);
 		}
 		if (fds[4].revents & POLLIN &&
@@ -1509,6 +1562,7 @@ int main(void) {
 
 	shelf_finish(&o);
 	apps_finish(&o);
+	preview_finish(&o);
 	status_finish(&o.status);
 	hint_hide(&o);
 	hide(&o);
