@@ -29,6 +29,13 @@ expect_state scratch current
 ctl rename "" || fail "rename back to automatic"
 expect_state 'buffer #1' current
 ctl rename nope newname 2> /dev/null && fail "renaming a missing buffer succeeded"
+# control characters and broken UTF-8 are refused (found by fuzzing); UTF-8 is fine
+ctl rename "$(printf 'a\001b')" 2> /dev/null && fail "control character accepted"
+ctl rename "$(printf 'a\377b')" 2> /dev/null && fail "invalid UTF-8 accepted"
+ctl rename "$(printf 'a\355\240\200')" 2> /dev/null && fail "UTF-16 surrogate accepted"
+ctl rename "ação ✓" || fail "UTF-8 name refused"
+expect_state "ação ✓" current
+ctl rename "" || fail "rename back to automatic"
 
 # The overlay matches window titles, and C-r renames the selected buffer
 keys key:Super_L

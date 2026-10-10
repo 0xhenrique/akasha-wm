@@ -376,9 +376,37 @@ bool view_rule_floats(struct akasha_view *view) {
 	return floating;
 }
 
+/* Names go into IPC lines, logs and the overlay (pango won't draw invalid
+ * UTF-8): no control characters, well-formed UTF-8 */
+static bool valid_name(const char *s) {
+	const unsigned char *p = (const unsigned char *)s;
+	while (*p) {
+		if (*p < 0x20 || *p == 0x7f) {
+			return false;
+		}
+		int n = *p < 0x80 ? 0 : (*p & 0xe0) == 0xc0 ? 1 : (*p & 0xf0) == 0xe0 ? 2 :
+			(*p & 0xf8) == 0xf0 ? 3 : -1;
+		if (n < 0 || (n == 1 && *p < 0xc2) || (n == 3 && *p > 0xf4)) {
+			return false;
+		}
+		/* overlong 3- and 4-byte forms, surrogates, past U+10FFFF */
+		if ((n == 2 && *p == 0xe0 && p[1] < 0xa0) || (n == 2 && *p == 0xed && p[1] >= 0xa0) ||
+				(n == 3 && *p == 0xf0 && p[1] < 0x90) || (n == 3 && *p == 0xf4 && p[1] >= 0x90)) {
+			return false;
+		}
+		p++;
+		for (int i = 0; i < n; i++, p++) {
+			if ((*p & 0xc0) != 0x80) {
+				return false;
+			}
+		}
+	}
+	return true;
+}
+
 /* Emacsy rename-buffer */
 const char *buffer_rename(struct akasha_view *view, const char *name) {
-	if (strpbrk(name, "\t\n")) {
+	if (!valid_name(name)) {
 		return "invalid name";
 	}
 	if (*name && buffer_name_taken(view->server, view, name)) {
