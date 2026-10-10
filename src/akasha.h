@@ -71,6 +71,12 @@ struct key_combo {
 
 struct binding;
 
+/* Sane bounds for outputs, from the config or wlr-output-management clients:
+ * a scale of 1e20 made the cursor size overflow and wlroots abort */
+#define OUTPUT_SCALE_MAX 10.0f
+#define OUTPUT_SIZE_MAX 16384
+#define OUTPUT_POS_MAX 1000000
+
 /* config.h defaults, overridden by ~/.config/akasha/config */
 struct akasha_config {
 	uint32_t modkey;

@@ -19,3 +19,9 @@ akasha-test-outputs list | grep -q "^HEADLESS-3 enabled=1 pos=0,720" || fail "HE
 
 ctl reload
 expect_in_file "$COMPOSITOR_LOG" "configuration reloaded"
+
+# absurd values from clients are refused (wlr-randr --scale 1e6)
+expect_eq "$(akasha-test-outputs enable HEADLESS-3 0 720 100000)" failed "huge scale"
+expect_eq "$(akasha-test-outputs enable HEADLESS-3 2000000 720)" failed "far position"
+expect_eq "$(akasha-test-outputs enable HEADLESS-3 0 720 2)" succeeded "scale 2"
+akasha-test-outputs list | grep -q "^HEADLESS-3 enabled=1 pos=0,720 scale=2$" || fail "scale 2 not applied"

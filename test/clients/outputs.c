@@ -1,7 +1,7 @@
 /*
  * akasha-test-outputs: wlr-output-management client.
  *   list                     NAME enabled=0|1 pos=X,Y scale=S
- *   enable NAME X Y
+ *   enable NAME X Y [SCALE]
  *   disable NAME
  */
 #include <stdbool.h>
@@ -137,7 +137,7 @@ static const struct wl_registry_listener registry_listener = { global, global_re
 
 int main(int argc, char *argv[]) {
 	if (argc < 2) {
-		fprintf(stderr, "usage: outputs list | enable NAME X Y | disable NAME\n");
+		fprintf(stderr, "usage: outputs list | enable NAME X Y [SCALE] | disable NAME\n");
 		return 2;
 	}
 	struct wl_display *display = wl_display_connect(NULL);
@@ -162,7 +162,7 @@ int main(int argc, char *argv[]) {
 	}
 
 	bool enable = strcmp(argv[1], "enable") == 0;
-	if ((enable && argc != 5) || (!enable && (strcmp(argv[1], "disable") != 0 || argc != 3))) {
+	if ((enable && argc != 5 && argc != 6) || (!enable && (strcmp(argv[1], "disable") != 0 || argc != 3))) {
 		return 2;
 	}
 	struct zwlr_output_configuration_v1 *config =
@@ -181,6 +181,10 @@ int main(int argc, char *argv[]) {
 			zwlr_output_configuration_v1_enable_head(config, heads[i].head);
 		if (target) {
 			zwlr_output_configuration_head_v1_set_position(ch, atoi(argv[3]), atoi(argv[4]));
+			if (argc == 6) {
+				zwlr_output_configuration_head_v1_set_scale(ch,
+					wl_fixed_from_double(atof(argv[5])));
+			}
 		}
 	}
 	if (!found) {

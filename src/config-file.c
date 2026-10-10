@@ -1,5 +1,7 @@
 #define _GNU_SOURCE
 #include <ctype.h>
+#include <errno.h>
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -148,6 +150,63 @@ static void bind_set(struct akasha_config *c, const struct key_combo *keys, size
 	b->arg.s = b->owned;
 }
 
+/* Whole-string numbers within bounds: atoi/sscanf took "99999999999" (undefined
+ * behaviour), and floats like 1e20 or inf, as values */
+static bool parse_int(const char *s, long min, long max, int *out) {
+	char *end;
+	errno = 0;
+	long v = strtol(s, &end, 10);
+	if (end == s || *end || errno || v < min || v > max) {
+		return false;
+	}
+	*out = v;
+	return true;
+}
+
+static bool parse_float(const char *s, float min, float max, float *out) {
+	char *end;
+	errno = 0;
+	float v = strtof(s, &end);
+	if (end == s || *end || errno || !isfinite(v) || v < min || v > max) {
+		return false;
+	}
+	*out = v;
+	return true;
+}
+
+/* WxH or WxH@Hz */
+static bool parse_mode(char *s, struct output_config *oc) {
+	char *at = strchr(s, '@'), *x = strchr(s, 'x');
+	float hz = 0;
+	if (at) {
+		*at++ = '\0';
+		if (!parse_float(at, 1, 1000, &hz)) {
+			return false;
+		}
+	}
+	if (!x) {
+		return false;
+	}
+	*x++ = '\0';
+	if (!parse_int(s, 1, OUTPUT_SIZE_MAX, &oc->width) ||
+			!parse_int(x, 1, OUTPUT_SIZE_MAX, &oc->height)) {
+		return false;
+	}
+	oc->refresh_mhz = (int)(hz * 1000);
+	return true;
+}
+
+/* X,Y */
+static bool parse_position(char *s, struct output_config *oc) {
+	char *comma = strchr(s, ',');
+	if (!comma) {
+		return false;
+	}
+	*comma++ = '\0';
+	return parse_int(s, -OUTPUT_POS_MAX, OUTPUT_POS_MAX, &oc->x) &&
+		parse_int(comma, -OUTPUT_POS_MAX, OUTPUT_POS_MAX, &oc->y);
+}
+
 static struct output_config *output_config_get(struct akasha_config *c, const char *name) {
 	for (size_t i = 0; i < c->n_outputs; i++) {
 		if (strcmp(c->outputs[i].name, name) == 0) {
@@ -195,15 +254,15 @@ static bool parse_output(struct akasha_config *c, char *rest) {
 			return false;
 		}
 		if (strcmp(key, "mode") == 0) {
-			float hz = 0;
-			if (sscanf(val, "%dx%d@%f", &oc->width, &oc->height, &hz) < 2) {
+			if (!parse_mode(val, oc)) {
 				return false;
 			}
-			oc->refresh_mhz = (int)(hz * 1000);
 		} else if (strcmp(key, "scale") == 0) {
-			oc->scale = strtof(val, NULL);
+			if (!parse_float(val, 0.1f, OUTPUT_SCALE_MAX, &oc->scale)) {
+				return false;
+			}
 		} else if (strcmp(key, "position") == 0) {
-			if (sscanf(val, "%d,%d", &oc->x, &oc->y) != 2) {
+			if (!parse_position(val, oc)) {
 				return false;
 			}
 			oc->has_position = true;
@@ -450,7 +509,9 @@ static bool parse_line(struct akasha_server *server, struct akasha_config *c, ch
 		if (*color) {
 			*color++ = '\0';
 		}
-		c->border_width = atoi(rest);
+		if (!parse_int(rest, 0, 64, &c->border_width)) {
+			return false;
+		}
 		return !*color || parse_color(color + strspn(color, " \t"), c->border_color);
 	}
 	if (strcmp(cmd, "xwayland") == 0) {
@@ -491,7 +552,19 @@ static bool parse_line(struct akasha_server *server, struct akasha_config *c, ch
 		return true;
 	}
 	if (strcmp(cmd, "repeat") == 0) {
-		return sscanf(rest, "%d %d", &c->repeat_rate, &c->repeat_delay) == 2;
+		/* repeat RATE DELAY: per second (0: no repeat), milliseconds */
+		char *delay = rest + strcspn(rest, " \t");
+		if (*delay) {
+			*delay++ = '\0';
+			delay += strspn(delay, " \t");
+		}
+		int rate, ms;
+		if (!parse_int(rest, 0, 1000, &rate) || !parse_int(delay, 1, 10000, &ms)) {
+			return false;
+		}
+		c->repeat_rate = rate;
+		c->repeat_delay = ms;
+		return true;
 	}
 	if (strcmp(cmd, "rule") == 0) {
 		return parse_rule(c, rest);

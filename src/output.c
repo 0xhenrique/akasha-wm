@@ -223,6 +223,17 @@ static void handle_layout_change(struct wl_listener *listener, void *data) {
 }
 
 /* wlr-output-management (wlr-randr, kanshi): test everything, then commit everything */
+/* What wlroots lets through but akasha can't use: wlr-randr --scale 1e6 */
+static bool head_sane(const struct wlr_output_configuration_head_v1 *head) {
+	const struct wlr_output_head_v1_state *s = &head->state;
+	if (!s->enabled) {
+		return true;
+	}
+	return s->scale >= 0.1f && s->scale <= OUTPUT_SCALE_MAX &&
+		abs(s->x) <= OUTPUT_POS_MAX && abs(s->y) <= OUTPUT_POS_MAX &&
+		s->custom_mode.width <= OUTPUT_SIZE_MAX && s->custom_mode.height <= OUTPUT_SIZE_MAX;
+}
+
 static void output_manager_apply(struct akasha_server *server,
 		struct wlr_output_configuration_v1 *config, bool test_only) {
 	bool ok = true;
@@ -231,7 +242,7 @@ static void output_manager_apply(struct akasha_server *server,
 		struct wlr_output_state state;
 		wlr_output_state_init(&state);
 		wlr_output_head_v1_state_apply(&head->state, &state);
-		ok = ok && wlr_output_test_state(head->state.output, &state);
+		ok = ok && head_sane(head) && wlr_output_test_state(head->state.output, &state);
 		wlr_output_state_finish(&state);
 	}
 	if (ok && !test_only) {
