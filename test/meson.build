@@ -37,6 +37,7 @@ test_clients = {
 	'akasha-test-layer': [['clients/layer.c'], []],
 	'akasha-test-idle': [['clients/idle.c'], []],
 	'akasha-test-capture': [['clients/capture.c'], []],
+	'akasha-test-fuzz': [['clients/fuzz.c'], []],
 	'akasha-test-status': [['clients/status.c', '../src/status.c'], [dependency('dl', required: false)]],
 }
 if have_xwayland
@@ -58,7 +59,7 @@ test_env = {
 	'HAVE_XWAYLAND': have_xwayland.to_string(),
 }
 runner = find_program('run.sh')
-foreach t : ['ipc', 'buffers', 'xwayland', 'panes', 'overlay', 'dnd', 'shelf', 'lock', 'outputs', 'supervise', 'xwayland-eager', 'constraints', 'names', 'decorations', 'lockdrag', 'popups', 'input', 'power', 'layers', 'fullscreen', 'launch', 'suspended', 'idle', 'unplug', 'reparent', 'dialogs', 'config', 'release', 'shelfhang', 'kill', 'cursor', 'layerpopups', 'rules', 'mx', 'chords', 'winner', 'registers', 'otherpane', 'ibuffer', 'dedicated', 'launcher', 'status', 'shelfsearch', 'shelflock', 'capture', 'preview', 'overlayhang']
+foreach t : ['ipc', 'buffers', 'xwayland', 'panes', 'overlay', 'dnd', 'shelf', 'lock', 'outputs', 'supervise', 'xwayland-eager', 'constraints', 'names', 'decorations', 'lockdrag', 'popups', 'input', 'power', 'layers', 'fullscreen', 'launch', 'suspended', 'idle', 'unplug', 'reparent', 'dialogs', 'config', 'release', 'shelfhang', 'kill', 'cursor', 'layerpopups', 'rules', 'mx', 'chords', 'winner', 'registers', 'otherpane', 'ibuffer', 'dedicated', 'launcher', 'status', 'shelfsearch', 'shelflock', 'capture', 'preview', 'overlayhang', 'fuzz']
 	test(t, runner,
 		args: [t] + ({'outputs': ['3'], 'power': ['2']}.get(t, [])),
 		env: test_env,
