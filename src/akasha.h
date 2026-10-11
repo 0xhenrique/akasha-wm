@@ -109,6 +109,8 @@ struct akasha_server {
 	struct wlr_allocator *allocator;
 	struct wlr_ext_foreign_toplevel_list_v1 *foreign_toplevels;
 	struct wl_listener capture_request;
+	struct wlr_security_context_manager_v1 *security_context; /* sandbox.c */
+	struct wl_listener security_context_commit;
 	struct wlr_compositor *compositor;
 
 	struct wlr_scene *scene;
@@ -540,6 +542,10 @@ void toplevel_add(struct akasha_view *view);
 void toplevel_update(struct akasha_view *view);
 void toplevel_remove(struct akasha_view *view);
 const char *toplevel_identifier(struct akasha_view *view);
+
+/* sandbox.c */
+void sandbox_init(struct akasha_server *server);
+void sandbox_finish(struct akasha_server *server);
 bool session_locked(struct akasha_server *server);
 void session_lock_arrange(struct akasha_server *server);
 void session_lock_refocus(struct akasha_server *server);
