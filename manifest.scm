@@ -15,7 +15,7 @@
 (specifications->manifest
  `("meson" "ninja" "gcc-toolchain" "pkg-config" "git" "nss-certs"
    "wayland" "wayland-protocols" "libxkbcommon" "pixman" "libdrm" ,gl
-   "libinput" "eudev" "hwdata" "libdisplay-info"
+   "libinput" "libseat" "eudev" "hwdata" "libdisplay-info"
    "libxcb" "xcb-util-wm" "xcb-util-renderutil" "xorg-server-xwayland"
    "cairo" "pango"
    "coreutils" "bash" "gawk" "sed" "grep" "findutils" "procps" "diffutils"))
