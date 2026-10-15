@@ -32,6 +32,21 @@ static int handle_signal(int signal, void *data) {
 	return 0;
 }
 
+/* Nested, the backend goes away with the host display (the X server or
+ * Wayland compositor akasha runs in quit or crashed): detach from it and
+ * exit cleanly, instead of tripping wlroots' listener assertions. */
+static void handle_backend_destroy(struct wl_listener *listener, void *data) {
+	struct akasha_server *server = wl_container_of(listener, server, backend_destroy);
+	alog("backend gone (host display closed?); exiting");
+	wl_list_remove(&server->backend_destroy.link);
+	wl_list_remove(&server->new_input.link);
+	wl_list_init(&server->new_input.link);
+	wl_list_remove(&server->new_output.link);
+	wl_list_init(&server->new_output.link);
+	server->backend = NULL;
+	wl_display_terminate(server->wl_display);
+}
+
 static bool parse_modkey(const char *s, uint32_t *out) {
 	if (strcasecmp(s, "super") == 0 || strcasecmp(s, "logo") == 0 ||
 			strcasecmp(s, "win") == 0) {
@@ -169,6 +184,8 @@ int main(int argc, char *argv[]) {
 		wlr_log(WLR_ERROR, "failed to create wlr_backend");
 		return 1;
 	}
+	server.backend_destroy.notify = handle_backend_destroy;
+	wl_signal_add(&server.backend->events.destroy, &server.backend_destroy);
 	server.renderer = wlr_renderer_autocreate(server.backend);
 	if (server.renderer == NULL) {
 		wlr_log(WLR_ERROR, "failed to create wlr_renderer");
@@ -301,7 +318,10 @@ int main(int argc, char *argv[]) {
 	wlr_scene_node_destroy(&server.scene->tree.node);
 	wlr_allocator_destroy(server.allocator);
 	wlr_renderer_destroy(server.renderer);
-	wlr_backend_destroy(server.backend);
+	if (server.backend) {
+		wl_list_remove(&server.backend_destroy.link);
+		wlr_backend_destroy(server.backend);
+	}
 	wl_display_destroy(server.wl_display);
 	config_finish(&server);
 	return 0;

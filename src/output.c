@@ -353,6 +353,9 @@ static void find_headless(struct wlr_backend *backend, void *data) {
 
 const char *output_headless_add(struct akasha_server *server, const char *name) {
 	struct wlr_backend *headless = NULL;
+	if (!server->backend) {
+		return "no backend";
+	}
 	if (wlr_backend_is_multi(server->backend)) {
 		wlr_multi_for_each_backend(server->backend, find_headless, &headless);
 	} else if (wlr_backend_is_headless(server->backend)) {

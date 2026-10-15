@@ -103,7 +103,8 @@ struct akasha_config {
 
 struct akasha_server {
 	struct wl_display *wl_display;
-	struct wlr_backend *backend;
+	struct wlr_backend *backend; /* NULL once wlroots destroyed it */
+	struct wl_listener backend_destroy;
 	struct wlr_session *session;
 	struct wlr_renderer *renderer;
 	struct wlr_allocator *allocator;
