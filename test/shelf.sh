@@ -29,10 +29,10 @@ wait_until '[ "$(akasha-test-clip get)" = "hello kill ring" ]'
 ctl switch target
 keys key:Super_L
 sleep 0.6
-# the first shelf row, below the preview of the selected buffer
-pointer abs 1000 500
+# the first shelf row
+pointer abs 1000 216
 pointer press
-pointer abs 1000 544
+pointer abs 1000 260
 pointer abs 640 360
 pointer release
 expect_in_file "$TEST_TMP/target.log" "DROPPED file:///tmp/akasha-test.txt"

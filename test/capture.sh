@@ -1,5 +1,5 @@
 # Windows in ext-foreign-toplevel-list, and capturing one of them on its own,
-# even hidden behind another buffer (window sharing, the overlay's preview).
+# even hidden behind another buffer (window sharing).
 keys key:Shift_L
 sleep 0.3
 window -a blue -t "Blue window"

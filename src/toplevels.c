@@ -1,6 +1,6 @@
-/* ext-foreign-toplevel-list (windows for taskbars, portals, the overlay) and
+/* ext-foreign-toplevel-list (windows for taskbars, portals) and
  * capturing one window (ext-image-copy-capture with a toplevel source): what
- * window sharing in xdg-desktop-portal-wlr and the overlay's preview use. */
+ * window sharing in xdg-desktop-portal-wlr uses. */
 #include <wlr/types/wlr_ext_foreign_toplevel_list_v1.h>
 #include <wlr/types/wlr_ext_image_capture_source_v1.h>
 #include <wlr/types/wlr_scene.h>
