@@ -11,7 +11,8 @@ echo 81 > "$r1/sys/class/power_supply/BAT0/capacity"
 echo Charging > "$r1/sys/class/power_supply/BAT0/status"
 
 out=$(akasha-test-status "$r1" "$r2" | sed 's/Disk [0-9.]*G free/Disk N free/')
-expect_eq "$(echo "$out" | sed -n 1p)" "CPU –    RAM 12.0/16.0G    GPU 37%    Disk N free    BAT 81%+" "first line"
+# no CPU use yet after a single sample: left out like the others
+expect_eq "$(echo "$out" | sed -n 1p)" "RAM 12.0/16.0G    GPU 37%    Disk N free    BAT 81%+" "first line"
 # 300 jiffies, 100 of them idle; nothing else in that tree
 expect_eq "$(echo "$out" | sed -n 2p)" "CPU 66%    Disk N free" "second line"
 

@@ -173,8 +173,6 @@ void status_format(struct status *s, const char *root, char *buf, size_t size) {
 	int cpu = cpu_percent(s, root);
 	if (cpu >= 0) {
 		ADD("CPU %d%%", cpu);
-	} else {
-		ADD("CPU –");
 	}
 	double used, total;
 	if (mem_gib(root, &used, &total)) {

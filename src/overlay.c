@@ -599,10 +599,11 @@ static const struct wl_surface_listener surface_listener = {
 static void clock_arm(struct overlay *o, bool on) {
 	struct itimerspec spec = { 0 };
 	if (on) {
-		/* CPU use is measured between ticks; the first one has nothing yet */
+		/* CPU use is measured between ticks: the first sample has none, so it is
+		 * left out until a quick first tick */
 		o->status.have_cpu = false;
 		status_format(&o->status, "/", o->status_text, sizeof(o->status_text));
-		spec.it_value.tv_sec = 1;
+		spec.it_value.tv_nsec = 250 * 1000000L;
 		spec.it_interval.tv_sec = 2;
 	}
 	timerfd_settime(o->clock_fd, 0, &spec, NULL);
