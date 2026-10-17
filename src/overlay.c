@@ -59,7 +59,8 @@ static bool ipc_request(struct overlay *o, const char *cmd, char ***lines, size_
 			break;
 		}
 		if (strncmp(line, "error", 5) == 0) {
-			snprintf(o->message, sizeof(o->message), "%.200s", line[5] == '\t' ? line + 6 : line);
+			fprintf(stderr, "akasha-overlay: %s: %s\n", cmd,
+				line[5] == '\t' ? line + 6 : line);
 			break;
 		}
 		if (lines) {
@@ -464,7 +465,7 @@ void render(struct overlay *o) {
 	int list_top = y;
 
 	int buf_row_h = 52;
-	int max_rows = (h - y - 2 * margin) / buf_row_h;
+	int max_rows = (h - y - margin) / buf_row_h;
 	if (max_rows < 1) {
 		max_rows = 1;
 	}
@@ -518,7 +519,7 @@ void render(struct overlay *o) {
 		cairo_rectangle(cr, sx, sy, shelf_w, 1);
 		cairo_fill(cr);
 		sy = list_top;
-		int panel_h = h - sy - 2 * margin;
+		int panel_h = h - sy - margin;
 		panel_h = panel_h < row_h ? row_h : panel_h;
 		set_color(cr, o->dnd_over ? color_sel : color_panel);
 		rounded_rect(cr, sx - 6, sy - 6, shelf_w + 12, panel_h + 12, 10);
@@ -541,33 +542,6 @@ void render(struct overlay *o) {
 			sy += row_h;
 		}
 	}
-
-	const char *hint = o->column == 1 ?
-		"Enter copy    type to search    drag into a buffer    Del remove    ← buffers    Esc close" :
-		o->n_matches || !o->query[0] ?
-		(o->n_shelf ? "Enter switch    Tab / ↑↓ select    → or C-s shelf    Esc close" :
-			"Enter switch    Tab / ↑↓ select    Esc close") :
-		"Enter run    Esc close";
-	if (o->renaming) {
-		hint = "Enter rename    empty = automatic name    Esc cancel";
-	} else if (o->column == 0 && o->selected >= o->n_matches + o->n_app_matches && rows) {
-		hint = "Enter run    Tab / ↑↓ select    Esc close";
-	} else if (o->column == 0 && o->selected >= o->n_matches && rows) {
-		hint = "Enter open (switches to it if running)    S-Enter new window    Esc close";
-	} else if (o->column == 0 && o->n_matches) {
-		hint = o->n_shelf ?
-			"Enter switch    C-o other pane    C-r rename    C-SPC mark    C-k close    C-s shelf    Esc close" :
-			"Enter switch    C-o other pane    C-r rename    C-SPC mark    C-k close    Esc close";
-	}
-	if (o->commands) {
-		hint = "Enter run    type an argument after the name    Tab / ↑↓ select    Esc close";
-	}
-	if (o->message[0]) {
-		hint = o->message;
-	}
-	draw_text(cr, font_small, hint, NULL, 0, 0, 0, &tw, &th);
-	draw_text(cr, font_small, hint, o->message[0] ? color_fg : color_dim,
-		(w - tw) / 2, h - margin, 0, NULL, NULL);
 
 	cairo_destroy(cr);
 	cairo_surface_flush(b->cairo);
@@ -646,7 +620,6 @@ static void show(struct overlay *o, bool commands, bool other) {
 	o->commands = commands;
 	o->other = other;
 	marks_clear(o);
-	o->message[0] = '\0';
 	if (!commands) {
 		apps_load(o);
 	}
@@ -924,8 +897,7 @@ static void activate(struct overlay *o, bool shift) {
 	} else if (row_count(o) > 0) {
 		activate_row(o, o->selected, shift);
 	} else if (o->commands) {
-		snprintf(o->message, sizeof(o->message), "No such command");
-		render(o);
+		/* nothing matches: the list says so, the overlay stays */
 	} else if (o->query[0]) {
 		char cmd[512];
 		snprintf(cmd, sizeof(cmd), "spawn %s", o->query);
@@ -961,7 +933,6 @@ static void handle_key(struct overlay *o, uint32_t keycode) {
 	/* buffer actions need a buffer row selected, not an app or Run */
 	bool on_buffer = !o->renaming && !o->commands && !shelf && o->selected < o->n_matches;
 	size_t *sel = shelf ? &o->shelf_sel : &o->selected;
-	o->message[0] = '\0';
 
 	if (o->renaming && (sym == XKB_KEY_Escape || (ctrl && sym == XKB_KEY_g))) {
 		o->renaming = false;

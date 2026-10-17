@@ -123,7 +123,6 @@ struct overlay {
 	char **marks; /* buffer names marked with C-SPC, for C-k */
 	size_t n_marks;
 	char rename_target[256];
-	char message[256]; /* last error shown in the hint line */
 	size_t n_names;
 	size_t *matches;
 	size_t n_matches;
