@@ -507,6 +507,7 @@ void render(struct overlay *o) {
 	}
 
 	o->n_shelf_rects = 0;
+	o->shelf_panel = o->scroll_track = (struct rect){ 0 };
 	if (with_shelf) {
 		int sy = top;
 		/* the search replaces the title while typing */
@@ -535,15 +536,47 @@ void render(struct overlay *o) {
 				sx + (shelf_w - tw) / 2, sy + panel_h - th - 12, 0, NULL, NULL);
 		}
 		int shelf_rows = panel_h / row_h - (o->dnd_over ? 1 : 0);
+		shelf_rows = shelf_rows < 1 ? 1 : shelf_rows;
 		size_t view[SHELF_MAX], n_view = shelf_view(o, view);
 		if (n_view == 0 && o->n_shelf > 0) {
 			draw_row(cr, "No match", NULL, false, sx, sy, shelf_w, row_h);
 		}
-		size_t sfirst = (int)o->shelf_sel >= shelf_rows ? o->shelf_sel - shelf_rows + 1 : 0;
+		/* the keys keep the selection in sight; the wheel and the bar don't */
+		size_t max_top = n_view > (size_t)shelf_rows ? n_view - shelf_rows : 0;
+		if (o->shelf_follow) {
+			if (o->shelf_sel < o->shelf_top) {
+				o->shelf_top = o->shelf_sel;
+			} else if (o->shelf_sel >= o->shelf_top + shelf_rows) {
+				o->shelf_top = o->shelf_sel - shelf_rows + 1;
+			}
+		}
+		o->shelf_top = o->shelf_top > max_top ? max_top : o->shelf_top;
+		o->shelf_rows = shelf_rows;
+		o->shelf_panel = (struct rect){ sx - 6, list_top - 6, shelf_w + 12, panel_h + 12, 0 };
+		/* a scrollbar when not everything fits */
+		bool bar = max_top > 0;
+		int row_w = bar ? shelf_w - SCROLLBAR_W - 6 : shelf_w;
+		o->scroll_track = (struct rect){ 0 };
+		if (bar) {
+			int track_h = shelf_rows * row_h;
+			int thumb_h = track_h * shelf_rows / (int)n_view;
+			thumb_h = thumb_h < 24 ? 24 : thumb_h;
+			int thumb_y = list_top + (int)((track_h - thumb_h) * o->shelf_top / max_top);
+			int bx = sx + shelf_w - SCROLLBAR_W;
+			o->scroll_track = (struct rect){ bx - 4, list_top, SCROLLBAR_W + 8, track_h, 0 };
+			o->scroll_thumb = (struct rect){ bx - 4, thumb_y, SCROLLBAR_W + 8, thumb_h, 0 };
+			set_color(cr, color_panel);
+			rounded_rect(cr, bx, list_top, SCROLLBAR_W, track_h, SCROLLBAR_W / 2.0);
+			cairo_fill(cr);
+			set_color(cr, o->scroll_drag ? color_fg : color_dim);
+			rounded_rect(cr, bx, thumb_y, SCROLLBAR_W, thumb_h, SCROLLBAR_W / 2.0);
+			cairo_fill(cr);
+		}
+		size_t sfirst = o->shelf_top;
 		for (size_t i = sfirst; i < n_view && (int)(i - sfirst) < shelf_rows; i++) {
 			draw_row(cr, o->shelf[view[i]].label, NULL, o->column == 1 && i == o->shelf_sel,
-				sx, sy, shelf_w, row_h);
-			o->shelf_rects[o->n_shelf_rects++] = (struct rect){ sx, sy, shelf_w, row_h, view[i] };
+				sx, sy, row_w, row_h);
+			o->shelf_rects[o->n_shelf_rects++] = (struct rect){ sx, sy, row_w, row_h, view[i] };
 			sy += row_h;
 		}
 	}
@@ -621,6 +654,8 @@ static void show(struct overlay *o, bool commands, bool other) {
 	o->query[0] = '\0';
 	o->column = 0;
 	o->shelf_sel = 0;
+	o->shelf_top = 0;
+	o->shelf_follow = true;
 	o->shelf_query[0] = '\0';
 	o->renaming = false;
 	o->commands = commands;
@@ -667,6 +702,7 @@ void hide(struct overlay *o) {
 	o->surface = NULL;
 	o->visible = false;
 	o->pressed = false;
+	o->scroll_drag = false;
 	o->dnd_over = false;
 	/* don't keep fullscreen buffers while hidden */
 	for (size_t i = 0; i < LENGTH(o->buffers); i++) {
@@ -939,6 +975,7 @@ static void handle_key(struct overlay *o, uint32_t keycode) {
 	/* buffer actions need a buffer row selected, not an app or Run */
 	bool on_buffer = !o->renaming && !o->commands && !shelf && o->selected < o->n_matches;
 	size_t *sel = shelf ? &o->shelf_sel : &o->selected;
+	o->shelf_follow = true; /* keys bring the selection into view */
 
 	if (o->renaming && (sym == XKB_KEY_Escape || (ctrl && sym == XKB_KEY_g))) {
 		o->renaming = false;
@@ -1187,6 +1224,31 @@ static void handle_ptr_leave(void *data, struct wl_pointer *pointer, uint32_t se
 		struct wl_surface *surface) {
 	struct overlay *o = data;
 	o->pressed = false;
+	o->scroll_drag = false;
+}
+
+/* Moves the shelf's view by rows (wheel), keeping the selection where it is */
+static void shelf_scroll_to(struct overlay *o, long top) {
+	size_t view[SHELF_MAX], n_view = shelf_view(o, view);
+	long max_top = (long)n_view > o->shelf_rows ? (long)n_view - o->shelf_rows : 0;
+	top = top < 0 ? 0 : top > max_top ? max_top : top;
+	o->shelf_follow = false;
+	if ((size_t)top != o->shelf_top) {
+		o->shelf_top = top;
+		render(o);
+	}
+}
+
+/* The thumb follows the pointer: its travel spans every first row possible */
+static void scroll_drag_motion(struct overlay *o) {
+	size_t view[SHELF_MAX], n_view = shelf_view(o, view);
+	long max_top = (long)n_view > o->shelf_rows ? (long)n_view - o->shelf_rows : 0;
+	int travel = o->scroll_track.h - o->scroll_thumb.h;
+	if (max_top == 0 || travel <= 0) {
+		return;
+	}
+	double rows = (o->py - o->scroll_drag_y) * max_top / travel;
+	shelf_scroll_to(o, (long)o->scroll_drag_top + (long)(rows + (rows < 0 ? -0.5 : 0.5)));
 }
 
 static void handle_ptr_motion(void *data, struct wl_pointer *pointer, uint32_t time,
@@ -1194,6 +1256,10 @@ static void handle_ptr_motion(void *data, struct wl_pointer *pointer, uint32_t t
 	struct overlay *o = data;
 	o->px = wl_fixed_to_double(x);
 	o->py = wl_fixed_to_double(y);
+	if (o->scroll_drag) {
+		scroll_drag_motion(o);
+		return;
+	}
 	double dx = o->px - o->press_x, dy = o->py - o->press_y;
 	if (o->pressed && o->press_shelf >= 0 && dx * dx + dy * dy > 64) {
 		shelf_start_drag(o, o->press_shelf);
@@ -1207,12 +1273,31 @@ static void handle_ptr_button(void *data, struct wl_pointer *pointer, uint32_t s
 		return;
 	}
 	if (state == WL_POINTER_BUTTON_STATE_PRESSED) {
+		/* the scrollbar: drag the thumb, or page up/down beside it */
+		if (rect_at(&o->scroll_track, o->scroll_track.w ? 1 : 0, o->px, o->py)) {
+			if (rect_at(&o->scroll_thumb, 1, o->px, o->py)) {
+				o->scroll_drag = true;
+				o->scroll_drag_y = o->py;
+				o->scroll_drag_top = o->shelf_top;
+				render(o);
+			} else {
+				long page = o->shelf_rows > 1 ? o->shelf_rows - 1 : 1;
+				shelf_scroll_to(o, (long)o->shelf_top +
+					(o->py < o->scroll_thumb.y ? -page : page));
+			}
+			return;
+		}
 		const struct rect *r = rect_at(o->shelf_rects, o->n_shelf_rects, o->px, o->py);
 		o->pressed = true;
 		o->press_x = o->px;
 		o->press_y = o->py;
 		o->press_serial = serial;
 		o->press_shelf = r ? (long)r->index : -1;
+		return;
+	}
+	if (o->scroll_drag) {
+		o->scroll_drag = false;
+		render(o);
 		return;
 	}
 	if (!o->pressed) {
@@ -1231,8 +1316,22 @@ static void handle_ptr_button(void *data, struct wl_pointer *pointer, uint32_t s
 	}
 }
 
+/* The wheel over the shelf scrolls it, a row per click (15 units, also
+ * about 15 pixels of touchpad motion) */
 static void handle_ptr_axis(void *data, struct wl_pointer *pointer, uint32_t time,
 		uint32_t axis, wl_fixed_t value) {
+	struct overlay *o = data;
+	if (axis != WL_POINTER_AXIS_VERTICAL_SCROLL || !o->visible ||
+			!rect_at(&o->shelf_panel, o->shelf_panel.w ? 1 : 0, o->px, o->py)) {
+		o->scroll_acc = 0;
+		return;
+	}
+	o->scroll_acc += wl_fixed_to_double(value);
+	long rows = (long)(o->scroll_acc / 15);
+	if (rows != 0) {
+		o->scroll_acc -= rows * 15;
+		shelf_scroll_to(o, (long)o->shelf_top + rows);
+	}
 }
 
 static void handle_ptr_frame(void *data, struct wl_pointer *pointer) {

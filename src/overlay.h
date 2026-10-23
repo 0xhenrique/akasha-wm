@@ -18,6 +18,7 @@
 #define SHELF_MAX 20
 #define ITEM_MAX (16 << 20)
 #define ROWS_MAX 64
+#define SCROLLBAR_W 6
 #define HINT_MAX 48
 
 struct buffer {
@@ -159,6 +160,14 @@ struct overlay {
 	struct item shelf[SHELF_MAX];
 	size_t n_shelf;
 	size_t shelf_sel; /* in the items shown (shelf_view) */
+	size_t shelf_top; /* first item shown */
+	int shelf_rows; /* how many fit, at the last render */
+	bool shelf_follow; /* scroll to the selection (keys); the wheel turns it off */
+	struct rect shelf_panel, scroll_track, scroll_thumb; /* w 0: none */
+	bool scroll_drag; /* dragging the scrollbar thumb */
+	double scroll_drag_y;
+	size_t scroll_drag_top;
+	double scroll_acc; /* wheel/touchpad motion not turned into rows yet */
 	char shelf_query[256]; /* typed while in the shelf: searches it */
 	int column; /* 0 buffers, 1 shelf */
 	struct ext_data_control_source_v1 *clip_source;

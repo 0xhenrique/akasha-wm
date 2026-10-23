@@ -58,6 +58,11 @@ int main(void) {
 			zwlr_virtual_pointer_v1_button(p, now_ms(), 272, WL_POINTER_BUTTON_STATE_PRESSED);
 		} else if (strncmp(line, "release", 7) == 0) {
 			zwlr_virtual_pointer_v1_button(p, now_ms(), 272, WL_POINTER_BUTTON_STATE_RELEASED);
+		} else if (sscanf(line, "wheel %d", &x) == 1) {
+			/* x clicks, down if positive */
+			zwlr_virtual_pointer_v1_axis_source(p, WL_POINTER_AXIS_SOURCE_WHEEL);
+			zwlr_virtual_pointer_v1_axis_discrete(p, now_ms(), WL_POINTER_AXIS_VERTICAL_SCROLL,
+				wl_fixed_from_int(15 * x), x);
 		} else {
 			continue;
 		}

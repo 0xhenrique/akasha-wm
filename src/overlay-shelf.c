@@ -321,6 +321,7 @@ static void shelf_push(struct overlay *o, char *mime, char *data, size_t len) {
 	item_label(&o->shelf[0]);
 	o->n_shelf++;
 	o->shelf_sel = 0;
+	o->shelf_follow = true;
 }
 
 void shelf_remove(struct overlay *o, size_t index) {
