@@ -16,6 +16,14 @@ expect_eq "$(echo "$out" | sed -n 1p)" "RAM 12.0/16.0G    GPU 37%    Disk N free
 # 300 jiffies, 100 of them idle; nothing else in that tree
 expect_eq "$(echo "$out" | sed -n 2p)" "CPU 66%    Disk N free" "second line"
 
+# single slots: disk of another path is labelled with it, time with a format
+out=$(akasha-test-status -slot disk /proc "$r1" | sed 's/[0-9.]*G free/N free/')
+expect_eq "$out" "/proc N free" "disk /proc"
+expect_eq "$(akasha-test-status -slot disk /nowhere "$r1")" "(none)" "missing disk"
+expect_eq "$(akasha-test-status -slot time 'at %%' "$r1")" "at %" "time format"
+expect_eq "$(akasha-test-status -slot bat "" "$r2")" "(none)" "no battery"
+expect_eq "$(akasha-test-status -slot nope "" "$r1")" "(none)" "unknown slot"
+
 # the overlay draws it without trouble
 keys key:Super_L
 sleep 2.5

@@ -42,7 +42,7 @@ static int ipc_connect(const char *path) {
 }
 
 /* Blocking request on a new connection, then data lines go to *lines if given. */
-static bool ipc_request(struct overlay *o, const char *cmd, char ***lines, size_t *n) {
+bool ipc_request(struct overlay *o, const char *cmd, char ***lines, size_t *n) {
 	int fd = ipc_connect(o->socket_path);
 	if (fd < 0) {
 		return false;
@@ -429,14 +429,19 @@ void render(struct overlay *o) {
 	int top = h / 6;
 	int y = top;
 
-	time_t now = time(NULL);
-	char clock[64];
-	strftime(clock, sizeof(clock), "%H:%M   %a %d %b", localtime(&now));
-	draw_text(cr, font_list, clock, NULL, 0, 0, 0, &tw, &th);
-	draw_text(cr, font_list, clock, color_dim, w - margin - tw, margin / 2, 0, NULL, NULL);
-	if (o->status_text[0]) {
-		draw_text(cr, font_list, o->status_text, color_dim, margin, margin / 2,
-			w - 3 * margin - tw, NULL, NULL);
+	/* the status line: slots in config order, left and right */
+	char left[2048], right[2048];
+	slots_text(o, false, left, sizeof(left));
+	slots_text(o, true, right, sizeof(right));
+	tw = 0;
+	if (right[0]) {
+		draw_text(cr, font_list, right, NULL, 0, 0, w - 2 * margin, &tw, &th);
+		draw_text(cr, font_list, right, color_dim, w - margin - tw, margin / 2,
+			w - 2 * margin, NULL, NULL);
+	}
+	if (left[0] && w - 2 * margin - (tw ? tw + margin : 0) > 0) {
+		draw_text(cr, font_list, left, color_dim, margin, margin / 2,
+			w - 2 * margin - (tw ? tw + margin : 0), NULL, NULL);
 	}
 
 	if (o->renaming) {
@@ -602,7 +607,7 @@ static void clock_arm(struct overlay *o, bool on) {
 		/* CPU use is measured between ticks: the first sample has none, so it is
 		 * left out until a quick first tick */
 		o->status.have_cpu = false;
-		status_format(&o->status, "/", o->status_text, sizeof(o->status_text));
+		slots_refresh(o);
 		spec.it_value.tv_nsec = 250 * 1000000L;
 		spec.it_interval.tv_sec = 2;
 	}
@@ -1333,6 +1338,12 @@ static void handle_event_line(struct overlay *o, const char *line) {
 		ipc_request(o, cmd, NULL, NULL);
 		return;
 	}
+	/* the config changed: maybe the status slots too */
+	if (strcmp(line, "reloaded") == 0) {
+		slots_load(o);
+		render(o);
+		return;
+	}
 	if (strcmp(line, "shelf\tclear") == 0) {
 		shelf_clear_all(o);
 		render(o);
@@ -1427,6 +1438,8 @@ int main(void) {
 		fprintf(stderr, "akasha-overlay: cannot subscribe to %s\n", o.socket_path);
 		return 1;
 	}
+	o.status.cpu = -1;
+	slots_load(&o);
 	o.xkb = xkb_context_new(XKB_CONTEXT_NO_FLAGS);
 	o.repeat_fd = timerfd_create(CLOCK_MONOTONIC, TFD_CLOEXEC | TFD_NONBLOCK);
 	o.clock_fd = timerfd_create(CLOCK_MONOTONIC, TFD_CLOEXEC | TFD_NONBLOCK);
@@ -1438,7 +1451,7 @@ int main(void) {
 		}
 		wl_display_flush(o.display);
 
-		struct pollfd fds[5 + LENGTH(o.transfers)] = {
+		struct pollfd fds[5 + LENGTH(o.transfers) + STATUS_SLOTS_MAX] = {
 			{ .fd = wl_display_get_fd(o.display), .events = POLLIN },
 			{ .fd = o.ipc_fd, .events = POLLIN },
 			{ .fd = o.repeat_fd, .events = POLLIN },
@@ -1446,7 +1459,12 @@ int main(void) {
 			{ .fd = o.hint_fd, .events = POLLIN },
 		};
 		size_t n_transfers = shelf_pollfds(&o, fds + 5);
-		if (poll(fds, 5 + n_transfers, shelf_poll_timeout(&o)) < 0 && errno != EINTR) {
+		size_t n_slots = slots_pollfds(&o, fds + 5 + n_transfers);
+		int timeout = shelf_poll_timeout(&o), slots_timeout = slots_poll_timeout(&o);
+		if (timeout < 0 || (slots_timeout >= 0 && slots_timeout < timeout)) {
+			timeout = slots_timeout;
+		}
+		if (poll(fds, 5 + n_transfers + n_slots, timeout) < 0 && errno != EINTR) {
 			wl_display_cancel_read(o.display);
 			break;
 		}
@@ -1477,7 +1495,7 @@ int main(void) {
 		}
 		if (fds[3].revents & POLLIN &&
 				read(o.clock_fd, &count, sizeof(count)) == sizeof(count)) {
-			status_format(&o.status, "/", o.status_text, sizeof(o.status_text));
+			slots_refresh(&o);
 			render(&o);
 		}
 		if (fds[4].revents & POLLIN &&
@@ -1485,9 +1503,11 @@ int main(void) {
 			hint_show(&o);
 		}
 		shelf_dispatch(&o, fds + 5, n_transfers);
+		slots_dispatch(&o, fds + 5 + n_transfers, n_slots);
 	}
 
 	shelf_finish(&o);
+	slots_finish(&o);
 	apps_finish(&o);
 	status_finish(&o.status);
 	hint_hide(&o);

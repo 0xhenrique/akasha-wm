@@ -360,6 +360,8 @@ void reload(struct akasha_server *server, const Arg *arg) {
 	}
 	output_manager_update(server);
 	refocus(server);
+	const char *f[] = { "reloaded" };
+	ipc_event(server, f, 1); /* the overlay fetches its status slots again */
 	alog("configuration reloaded");
 }
 

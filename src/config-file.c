@@ -14,6 +14,16 @@ static void binding_free(struct binding *b) {
 	b->owned = NULL;
 }
 
+static void status_slots_clear(struct akasha_config *c) {
+	for (size_t i = 0; i < c->n_status; i++) {
+		free(c->status[i].name);
+		free(c->status[i].arg);
+	}
+	free(c->status);
+	c->status = NULL;
+	c->n_status = 0;
+}
+
 static void config_clear(struct akasha_config *c) {
 	for (size_t i = 0; i < c->n_bindings; i++) {
 		binding_free(&c->bindings[i]);
@@ -36,6 +46,7 @@ static void config_clear(struct akasha_config *c) {
 		free(c->rules[i].title);
 	}
 	free(c->rules);
+	status_slots_clear(c);
 	free(c->xkb_layout);
 	free(c->xkb_variant);
 	free(c->xkb_options);
@@ -442,6 +453,74 @@ static bool parse_rule(struct akasha_config *c, char *rest) {
 	return true;
 }
 
+/*
+ * status [left|right] SLOT [ARG], or status none. The first status line of the
+ * config drops the defaults, so the config says everything that's shown and
+ * in what order. user: from the config file rather than config.h.
+ */
+static bool parse_status(struct akasha_config *c, char *rest, bool user) {
+	if (user && !c->status_user) {
+		status_slots_clear(c);
+		c->status_user = true;
+	}
+	if (strcmp(rest, "none") == 0) {
+		status_slots_clear(c);
+		return true;
+	}
+	bool right = false;
+	char *name = rest + strspn(rest, " \t");
+	char *arg = name + strcspn(name, " \t");
+	if (*arg) {
+		*arg++ = '\0';
+		arg += strspn(arg, " \t");
+	}
+	if (strcmp(name, "left") == 0 || strcmp(name, "right") == 0) {
+		right = name[0] == 'r';
+		name = arg;
+		arg = name + strcspn(name, " \t");
+		if (*arg) {
+			*arg++ = '\0';
+			arg += strspn(arg, " \t");
+		}
+	}
+	int interval_ms = 0;
+	if (strcmp(name, "cpu") == 0 || strcmp(name, "ram") == 0 ||
+			strcmp(name, "gpu") == 0 || strcmp(name, "bat") == 0) {
+		if (*arg) {
+			return false;
+		}
+	} else if (strcmp(name, "disk") == 0) {
+		arg = *arg ? arg : "/";
+		if (*arg != '/') {
+			return false;
+		}
+	} else if (strcmp(name, "time") == 0) {
+		arg = *arg ? arg : "%H:%M";
+	} else if (strcmp(name, "exec") == 0) {
+		/* exec SECONDS CMD */
+		char *cmd = arg + strcspn(arg, " \t");
+		if (*cmd) {
+			*cmd++ = '\0';
+			cmd += strspn(cmd, " \t");
+		}
+		float seconds;
+		if (!parse_float(arg, 0.1f, 86400.0f, &seconds) || !*cmd) {
+			return false;
+		}
+		interval_ms = (int)(seconds * 1000);
+		arg = cmd;
+	} else {
+		return false;
+	}
+	if (c->n_status == STATUS_SLOTS_MAX) {
+		return false;
+	}
+	c->status = realloc(c->status, (c->n_status + 1) * sizeof(*c->status));
+	c->status[c->n_status++] = (struct status_slot){ .right = right, .name = strdup(name),
+		.arg = strdup(arg), .interval_ms = interval_ms };
+	return true;
+}
+
 static bool parse_line(struct akasha_server *server, struct akasha_config *c, char *line) {
 	char *cmd = line + strspn(line, " \t");
 	char *rest = cmd + strcspn(cmd, " \t");
@@ -569,6 +648,9 @@ static bool parse_line(struct akasha_server *server, struct akasha_config *c, ch
 	if (strcmp(cmd, "rule") == 0) {
 		return parse_rule(c, rest);
 	}
+	if (strcmp(cmd, "status") == 0) {
+		return parse_status(c, rest, true);
+	}
 	if (strcmp(cmd, "keyboard") == 0) {
 		return parse_keyboard(c, rest);
 	}
@@ -613,6 +695,13 @@ void config_load(struct akasha_server *server) {
 		char *line = strdup(chords[i]);
 		if (!parse_line(server, &c, line)) {
 			alog("config.h: cannot parse: %s", chords[i]);
+		}
+		free(line);
+	}
+	for (size_t i = 0; status_slots[i]; i++) {
+		char *line = strdup(status_slots[i]);
+		if (!parse_status(&c, line, false)) {
+			alog("config.h: cannot parse status: %s", status_slots[i]);
 		}
 		free(line);
 	}

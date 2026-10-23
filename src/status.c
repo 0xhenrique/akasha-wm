@@ -5,6 +5,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/statvfs.h>
+#include <time.h>
 #include "status.h"
 
 static FILE *open_at(const char *root, const char *path) {
@@ -159,44 +160,79 @@ static int battery(const char *root, bool *charging) {
 	return percent;
 }
 
+void status_tick(struct status *s, const char *root) {
+	s->cpu = cpu_percent(s, root);
+}
+
+static bool disk_free(const char *root, const char *path, char *buf, size_t size) {
+	char full[4096];
+	snprintf(full, sizeof(full), "%s%s", strcmp(root, "/") ? root : "",
+		strcmp(root, "/") && strcmp(path, "/") == 0 ? "" : path);
+	struct statvfs fs;
+	if (statvfs(full, &fs) != 0 || fs.f_blocks == 0) {
+		return false;
+	}
+	/* "Disk" for /, the path for any other */
+	const char *label = strcmp(path, "/") == 0 ? "Disk" : path;
+	double free_gib = (double)fs.f_bavail * fs.f_frsize / 1073741824.0;
+	snprintf(buf, size, free_gib >= 100 ? "%s %.0fG free" : "%s %.1fG free", label, free_gib);
+	return true;
+}
+
+bool status_builtin(struct status *s, const char *root, const char *name, const char *arg,
+		char *buf, size_t size) {
+	buf[0] = '\0';
+	if (strcmp(name, "cpu") == 0) {
+		if (s->cpu < 0) {
+			return false;
+		}
+		snprintf(buf, size, "CPU %d%%", s->cpu);
+	} else if (strcmp(name, "ram") == 0) {
+		double used, total;
+		if (!mem_gib(root, &used, &total)) {
+			return false;
+		}
+		snprintf(buf, size, "RAM %.1f/%.1fG", used, total);
+	} else if (strcmp(name, "gpu") == 0) {
+		int gpu = gpu_percent(s, root);
+		if (gpu < 0) {
+			return false;
+		}
+		snprintf(buf, size, "GPU %d%%", gpu);
+	} else if (strcmp(name, "disk") == 0) {
+		return disk_free(root, arg && *arg ? arg : "/", buf, size);
+	} else if (strcmp(name, "bat") == 0) {
+		bool charging = false;
+		int bat = battery(root, &charging);
+		if (bat < 0) {
+			return false;
+		}
+		snprintf(buf, size, "BAT %d%%%s", bat, charging ? "+" : "");
+	} else if (strcmp(name, "time") == 0) {
+		time_t now = time(NULL);
+		struct tm tm;
+		if (!localtime_r(&now, &tm) ||
+				strftime(buf, size, arg && *arg ? arg : "%H:%M", &tm) == 0) {
+			buf[0] = '\0';
+			return false;
+		}
+	} else {
+		return false;
+	}
+	return buf[0] != '\0';
+}
+
 void status_format(struct status *s, const char *root, char *buf, size_t size) {
+	static const char *const names[] = { "cpu", "ram", "gpu", "disk", "bat" };
 	size_t len = 0;
 	buf[0] = '\0';
-#define ADD(...) do { \
-		if (len < size) { \
-			len += snprintf(buf + len, size - len, "%s", len ? "    " : ""); \
-		} \
-		if (len < size) { \
-			len += snprintf(buf + len, size - len, __VA_ARGS__); \
-		} \
-	} while (0)
-	int cpu = cpu_percent(s, root);
-	if (cpu >= 0) {
-		ADD("CPU %d%%", cpu);
-	}
-	double used, total;
-	if (mem_gib(root, &used, &total)) {
-		ADD("RAM %.1f/%.1fG", used, total);
-	}
-	int gpu = gpu_percent(s, root);
-	if (gpu >= 0) {
-		ADD("GPU %d%%", gpu);
-	}
-	struct statvfs fs;
-	if (statvfs(root, &fs) == 0 && fs.f_blocks > 0) {
-		double free_gib = (double)fs.f_bavail * fs.f_frsize / 1073741824.0;
-		if (free_gib >= 100) {
-			ADD("Disk %.0fG free", free_gib);
-		} else {
-			ADD("Disk %.1fG free", free_gib);
+	status_tick(s, root);
+	for (size_t i = 0; i < sizeof(names) / sizeof(names[0]) && len < size; i++) {
+		char part[256];
+		if (status_builtin(s, root, names[i], "/", part, sizeof(part))) {
+			len += snprintf(buf + len, size - len, "%s%s", len ? "    " : "", part);
 		}
 	}
-	bool charging = false;
-	int bat = battery(root, &charging);
-	if (bat >= 0) {
-		ADD("BAT %d%%%s", bat, charging ? "+" : "");
-	}
-#undef ADD
 }
 
 void status_finish(struct status *s) {

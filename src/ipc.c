@@ -165,6 +165,19 @@ static void handle_command(struct ipc_client *client, char *line) {
 		reply_ok(client);
 		return;
 	}
+	if (strcmp(line, "status-slots") == 0) {
+		/* left|right<TAB>name<TAB>arg, exec: left|right<TAB>exec<TAB>ms<TAB>command */
+		for (size_t i = 0; i < server->config.n_status; i++) {
+			const struct status_slot *s = &server->config.status[i];
+			char ms[16];
+			snprintf(ms, sizeof(ms), "%d", s->interval_ms);
+			bool exec = strcmp(s->name, "exec") == 0;
+			const char *f[] = { s->right ? "right" : "left", s->name, exec ? ms : s->arg, s->arg };
+			client_send(client, f, exec ? 4 : 3);
+		}
+		reply_ok(client);
+		return;
+	}
 	if (strcmp(line, "layers") == 0) {
 		layers_list(server, send_fields, client);
 		reply_ok(client);

@@ -5,6 +5,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include <poll.h>
+#include <sys/types.h>
 #include <cairo.h>
 #include <wayland-client.h>
 #include <wayland-cursor.h>
@@ -57,6 +58,24 @@ struct offer_info {
 	bool ours;
 };
 
+/* One part of the status line (overlay-status.c) */
+#define STATUS_SLOTS_MAX 32
+#define STATUS_EXEC_TIMEOUT_MS 10000
+struct slot {
+	bool right;
+	char name[16]; /* cpu, ram, gpu, disk, bat, time, exec */
+	char *arg;     /* disk path, time format, exec command */
+	int interval_ms;
+	char value[128]; /* what's shown; "" leaves it out */
+	/* exec */
+	pid_t pid; /* the run going on, 0 none */
+	int fd;    /* its stdout until closed, -1 */
+	char line[512]; /* the line being read */
+	size_t len;
+	char last[512]; /* the last whole line of this run */
+	uint64_t started_msec, next_msec;
+};
+
 #define TRANSFER_IDLE_MS 10000
 
 /* A clipboard or drag-and-drop pipe being read or written (overlay-shelf.c) */
@@ -90,7 +109,10 @@ struct overlay {
 	struct buffer buffers[2];
 	int clock_fd; /* also refreshes the status line */
 	struct status status;
-	char status_text[256];
+	struct slot slots[STATUS_SLOTS_MAX];
+	size_t n_slots;
+	pid_t zombies[8]; /* killed exec runs not reaped yet */
+	size_t n_zombies;
 
 	struct wl_cursor_theme *cursor_theme;
 	struct wl_surface *cursor_surface;
@@ -167,6 +189,7 @@ struct overlay {
 };
 
 /* overlay.c */
+bool ipc_request(struct overlay *o, const char *cmd, char ***lines, size_t *n);
 void render(struct overlay *o);
 void hide(struct overlay *o);
 
@@ -176,6 +199,15 @@ void apps_match(struct overlay *o);
 void app_open(struct overlay *o, size_t app_index, bool new_window, char *cmd, size_t size);
 bool app_running(struct overlay *o, size_t app_index);
 void apps_finish(struct overlay *o);
+
+/* overlay-status.c */
+void slots_load(struct overlay *o);
+void slots_refresh(struct overlay *o);
+void slots_text(struct overlay *o, bool right, char *buf, size_t size);
+size_t slots_pollfds(struct overlay *o, struct pollfd *fds);
+int slots_poll_timeout(struct overlay *o);
+void slots_dispatch(struct overlay *o, const struct pollfd *fds, size_t n);
+void slots_finish(struct overlay *o);
 
 /* overlay-shelf.c */
 void shelf_init(struct overlay *o);

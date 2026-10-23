@@ -62,3 +62,15 @@ const char *const chords[] = {
 	"bind MOD+x r j layout-load",
 	NULL,
 };
+
+/* The overlay's status line, in config file syntax without "status"; any
+ * status line in the config replaces all of these */
+const char *const status_slots[] = {
+	"left cpu",
+	"left ram",
+	"left gpu",
+	"left disk /",
+	"left bat",
+	"right time %H:%M   %a %d %b",
+	NULL,
+};

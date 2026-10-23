@@ -61,6 +61,15 @@ struct window_rule {
 	bool background;      /* opens behind the current buffer */
 };
 
+/* status [left|right] SLOT [ARG]: one part of the overlay's status line */
+#define STATUS_SLOTS_MAX 32
+struct status_slot {
+	bool right;
+	char *name;      /* cpu, ram, gpu, disk, bat, time, exec */
+	char *arg;       /* disk path, time format, exec command; "" if none */
+	int interval_ms; /* exec */
+};
+
 /* Emacs-style key sequences: MOD+x 2 */
 #define CHORD_MAX 4
 
@@ -97,6 +106,9 @@ struct akasha_config {
 	size_t n_inputs;
 	struct window_rule *rules;
 	size_t n_rules;
+	struct status_slot *status; /* config.h status_slots, unless the config has status lines */
+	size_t n_status;
+	bool status_user;           /* a status line was read: the defaults are gone */
 	char **autostart;
 	size_t n_autostart;
 };
@@ -393,6 +405,7 @@ extern const int repeat_delay;
 extern const struct keybinding keys[];
 extern const size_t keys_len;
 extern const char *const chords[];
+extern const char *const status_slots[];
 
 /* main.c */
 void alog(const char *fmt, ...);
