@@ -207,6 +207,9 @@ struct akasha_server {
 	struct wl_listener new_pointer_constraint;
 	struct wl_listener keyboard_focus_change;
 	struct wlr_pointer_constraint_v1 *active_constraint;
+	struct akasha_view *grab_view; /* a dialog being moved with MOD+drag */
+	double grab_x, grab_y;         /* where the cursor was when it started */
+	int grab_dx, grab_dy;          /* the dialog's offset then */
 	struct wl_listener drag_destroy;
 	struct wl_listener request_start_drag;
 	struct wl_listener start_drag;
@@ -336,6 +339,8 @@ struct akasha_view {
 	bool floating; /* window rule: a dialog of float_parent rather than a buffer */
 	struct akasha_view *float_parent;
 	bool fullscreen; /* covers its pane's whole output */
+	bool moved;         /* a dialog moved with MOD+drag: kept off-centre by move_dx/dy */
+	int move_dx, move_dy; /* from where it would be centred */
 	bool is_new;           /* opened in the background, not shown yet */
 	uint64_t created_msec; /* when it last asked to appear (initial commit, X map request) */
 	struct akasha_pane *pane; /* pane showing this buffer, NULL if hidden */
@@ -500,6 +505,7 @@ struct wlr_box new_buffer_box(struct akasha_server *server);
 void buffer_show(struct akasha_view *buffer);
 void view_activate(struct akasha_view *view);
 void dialog_center(struct akasha_view *view);
+void dialog_offset(struct akasha_view *view, int *dx, int *dy);
 void buffer_reposition(struct akasha_view *view);
 void arrange(struct akasha_server *server);
 void focus_view(struct akasha_server *server, struct akasha_view *view);
@@ -533,6 +539,7 @@ void xwayland_update_cursor(struct akasha_server *server);
 void input_init(struct akasha_server *server);
 void input_finish(struct akasha_server *server);
 void input_cursor_refresh(struct akasha_server *server);
+void move_end(struct akasha_server *server);
 void keyboard_enter(struct akasha_server *server, struct wlr_surface *surface, bool bypass_grab);
 void input_apply_config(struct akasha_server *server);
 void cursor_theme_apply(struct akasha_server *server);

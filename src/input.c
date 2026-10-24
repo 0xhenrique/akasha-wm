@@ -2,6 +2,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#include <linux/input-event-codes.h>
 #include <wlr/types/wlr_data_device.h>
 #include <wlr/types/wlr_input_device.h>
 #include <wlr/types/wlr_pointer.h>
@@ -747,9 +748,58 @@ static struct akasha_view *view_at(struct akasha_server *server,
 	return tree ? tree->node.data : NULL;
 }
 
+/*
+ * MOD+drag moves a dialog or floating window. The dialog keeps the offset
+ * from where it would be centred (dialog_center), so it stays put while its
+ * buffer is shown, also in another pane. The client sees neither the press
+ * nor the release.
+ */
+static bool modkey_held(struct akasha_server *server) {
+	struct wlr_keyboard *kb = wlr_seat_get_keyboard(server->seat);
+	return kb && (wlr_keyboard_get_modifiers(kb) & server->modkey);
+}
+
+static void move_begin(struct akasha_server *server, struct akasha_view *view) {
+	server->grab_view = view;
+	server->grab_x = server->cursor->x;
+	server->grab_y = server->cursor->y;
+	dialog_offset(view, &server->grab_dx, &server->grab_dy);
+	wlr_seat_pointer_clear_focus(server->seat);
+	wlr_cursor_set_xcursor(server->cursor, server->cursor_mgr, "grabbing");
+}
+
+static void move_update(struct akasha_server *server) {
+	struct akasha_view *view = server->grab_view;
+	view->moved = true;
+	view->move_dx = server->grab_dx + (int)(server->cursor->x - server->grab_x);
+	view->move_dy = server->grab_dy + (int)(server->cursor->y - server->grab_y);
+	dialog_center(view);
+}
+
+void move_end(struct akasha_server *server) {
+	if (!server->grab_view) {
+		return;
+	}
+	struct akasha_view *view = server->grab_view;
+	server->grab_view = NULL;
+	if (view->mapped && view->moved) {
+		/* what it ended up at, after keeping it on the output */
+		dialog_offset(view, &view->move_dx, &view->move_dy);
+	}
+	input_cursor_refresh(server);
+}
+
 static void process_cursor_motion(struct akasha_server *server, uint32_t time) {
 	wlr_scene_node_set_position(&server->layer_drag->node,
 		server->cursor->x, server->cursor->y);
+	if (server->grab_view) {
+		if (server->locked) {
+			server->grab_view = NULL;
+		} else {
+			move_update(server);
+			return;
+		}
+	}
 
 	double sx, sy;
 	struct wlr_surface *surface = NULL;
@@ -817,6 +867,11 @@ static void handle_cursor_button(struct wl_listener *listener, void *data) {
 				buffer_show(root);
 			}
 			focus_view(server, view);
+			if (view->is_dialog && event->button == BTN_LEFT && !server->grab_view &&
+					modkey_held(server)) {
+				move_begin(server, view);
+				return;
+			}
 		} else if (!view && !server->locked && !server->layer_focus) {
 			struct akasha_pane *pane = pane_at(server, server->cursor->x, server->cursor->y);
 			if (pane && pane != server->focused_pane) {
@@ -825,6 +880,9 @@ static void handle_cursor_button(struct wl_listener *listener, void *data) {
 				refocus(server);
 			}
 		}
+	} else if (server->grab_view && event->button == BTN_LEFT) {
+		move_end(server);
+		return;
 	}
 
 	wlr_seat_pointer_notify_button(server->seat,

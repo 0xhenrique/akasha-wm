@@ -499,9 +499,14 @@ void dialog_center(struct akasha_view *view) {
 	struct akasha_view *root = view_root(view);
 	struct wlr_box box = root->pane ? buffer_box(root) : primary_box(view->server);
 	struct wlr_box geo = view_geometry(view);
-	int x = box.x + (box.width - geo.width) / 2;
-	int y = box.y + (box.height - geo.height) / 2;
-	/* bigger than its pane: kept on the output (minus bars), top-left first */
+	int cx = box.x + (box.width - geo.width) / 2;
+	int cy = box.y + (box.height - geo.height) / 2;
+	/* moved with MOD+drag: the same offset from the centre, wherever its
+	 * buffer is shown (another pane, after a split) */
+	int x = cx + (view->moved ? view->move_dx : 0);
+	int y = cy + (view->moved ? view->move_dy : 0);
+	/* bigger than its pane (or moved off it): kept on the output (minus
+	 * bars), top-left first */
 	struct wlr_box out = !root->pane ? box : root->fullscreen ?
 		output_box(root->pane->output) : output_usable(root->pane->output);
 	if (x + geo.width > out.x + out.width) {
@@ -513,6 +518,18 @@ void dialog_center(struct akasha_view *view) {
 	x = x < out.x ? out.x : x;
 	y = y < out.y ? out.y : y;
 	view_place(view, x, y, 0, 0);
+}
+
+/* Where a dialog is now (its geometry's top-left), and so its offset from
+ * the centre: what a MOD+drag starts from */
+void dialog_offset(struct akasha_view *view, int *dx, int *dy) {
+	struct akasha_view *root = view_root(view);
+	struct wlr_box box = root->pane ? buffer_box(root) : primary_box(view->server);
+	struct wlr_box geo = view_geometry(view);
+	int nx = 0, ny = 0;
+	wlr_scene_node_coords(&view->scene_tree->node, &nx, &ny);
+	*dx = nx + geo.x - (box.x + (box.width - geo.width) / 2);
+	*dy = ny + geo.y - (box.y + (box.height - geo.height) / 2);
 }
 
 static void borders_update(struct akasha_server *server) {
@@ -698,6 +715,7 @@ static void view_attach(struct akasha_view *view, bool fresh) {
 	bool background = false;
 	if (fresh) {
 		view_match_rules(view, &view->floating, &background);
+		view->moved = false; /* mapped again: centred again */
 	}
 	if (view->floating) {
 		/* over the current buffer, or a buffer itself if there is none */
@@ -777,6 +795,9 @@ void view_handle_unmap(struct akasha_view *view) {
 	view->fullscreen = false; /* view_attach puts the tree back with the others */
 	if (server->focused == view) {
 		server->focused = NULL;
+	}
+	if (server->grab_view == view) {
+		move_end(server);
 	}
 	if (server->announced == view) {
 		server->announced = NULL;

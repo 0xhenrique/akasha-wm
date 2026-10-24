@@ -16,7 +16,8 @@
  *   -p          open a popup anchored at the bottom-right corner, flipping when
  *               constrained; prints "popup X Y W H inside|outside" (of the window)
  *   -v          print "configure W H [fullscreen] [activated] [suspended]" on each configure
- *               and "enter main|dialog X Y" when the pointer enters a window
+ *               and "enter main|dialog X Y" when the pointer enters a window,
+ *               "button pressed|released" for buttons
  *   -F WHEN     ask to be fullscreen "before" mapping or "after"; "toggle" asks
  *               after mapping and takes it back a second later
  *   -w SECS     wait before connecting, like a slow app
@@ -306,6 +307,10 @@ static void ptr_motion(void *d, struct wl_pointer *p, uint32_t t, wl_fixed_t x, 
 
 static void ptr_button(void *d, struct wl_pointer *p, uint32_t serial, uint32_t time,
 		uint32_t button, uint32_t state) {
+	if (verbose) {
+		printf("button %s\n", state == WL_POINTER_BUTTON_STATE_PRESSED ? "pressed" : "released");
+		fflush(stdout);
+	}
 	if (!source_mode || state != WL_POINTER_BUTTON_STATE_PRESSED) {
 		return;
 	}
