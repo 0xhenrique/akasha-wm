@@ -100,6 +100,8 @@ struct akasha_config {
 	int cursor_size;    /* 0: XCURSOR_SIZE or 24 */
 	enum { XWAYLAND_LAZY, XWAYLAND_EAGER, XWAYLAND_OFF } xwayland;
 	bool shelf_keep_on_lock; /* else locking empties the overlay's shelf */
+	bool fade;   /* buffer switches and the overlay fade in and out... */
+	int fade_ms; /* ...over this long */
 	struct output_config *outputs;
 	size_t n_outputs;
 	struct input_config *inputs;
@@ -246,6 +248,8 @@ struct akasha_server {
 	int overlay_failures;
 	time_t overlay_started;
 	struct wl_event_source *overlay_ping_timer; /* notices a hung overlay */
+	struct wl_list fades; /* fade.c */
+	struct wl_event_source *fade_timer;
 	uint32_t overlay_ping_token;
 	time_t overlay_ping_sent; /* 0: no ping waiting for its pong */
 
@@ -404,6 +408,8 @@ extern const char *const overlay;
 extern const bool restrict_egl_vendor;
 extern const char *const autostart[];
 extern const int border_width;
+extern const bool default_fade;
+extern const int default_fade_ms;
 extern const float border_color[4];
 extern const int repeat_rate;
 extern const int repeat_delay;
@@ -549,6 +555,15 @@ void layer_init(struct akasha_server *server);
 void layer_finish(struct akasha_server *server);
 void layers_arrange(struct akasha_server *server);
 void layers_output_gone(struct akasha_server *server, struct wlr_output *wo);
+/* fade.c */
+void fade_switch(struct akasha_server *server, struct akasha_view *from,
+	struct akasha_view *to);
+void fade_in(struct akasha_server *server, struct wlr_scene_tree *tree, const char *what);
+void fade_out(struct akasha_server *server, struct wlr_scene_tree *tree, const char *what);
+void fade_list(struct akasha_server *server, void (*row)(void *data, const char *const *fields, size_t n),
+	void *data);
+void fade_stop(struct akasha_server *server);
+void fade_finish(struct akasha_server *server);
 void layers_list(struct akasha_server *server,
 	void (*each)(void *data, const char *const *fields, size_t n), void *data);
 

@@ -642,6 +642,7 @@ static void announce(struct akasha_server *server, struct akasha_view *view) {
 
 void buffer_show(struct akasha_view *buffer) {
 	struct akasha_server *server = buffer->server;
+	struct akasha_view *replaced = NULL; /* what the pane showed: it fades out */
 	if (buffer->pane) {
 		server->focused_pane = buffer->pane;
 	} else if (server->focused_pane) {
@@ -652,6 +653,7 @@ void buffer_show(struct akasha_view *buffer) {
 			return;
 		}
 		server->focused_pane = target;
+		replaced = target->view;
 		pane_display(target, buffer);
 	}
 	wl_list_remove(&buffer->link);
@@ -659,6 +661,9 @@ void buffer_show(struct akasha_view *buffer) {
 	arrange(server);
 	if (!buffer->pane) {
 		return;
+	}
+	if (replaced && !replaced->pane) {
+		fade_switch(server, replaced, buffer);
 	}
 	struct akasha_view *dialog = buffer_top_dialog(buffer);
 	focus_view(server, dialog ? dialog : buffer);

@@ -1,4 +1,5 @@
 #include <stdlib.h>
+#include <string.h>
 #include <wlr/types/wlr_layer_shell_v1.h>
 #include <wlr/util/box.h>
 #include "akasha.h"
@@ -114,6 +115,12 @@ static void layer_drop_focus(struct akasha_layer *l) {
 	refocus(server);
 }
 
+/* the overlay fades in and out (`fade on`); other layer surfaces don't */
+static bool is_overlay(struct akasha_layer *l) {
+	const char *ns = l->layer_surface->namespace;
+	return ns && strcmp(ns, "akasha-overlay") == 0;
+}
+
 static void handle_map(struct wl_listener *listener, void *data) {
 	struct akasha_layer *l = wl_container_of(listener, l, map);
 	l->mapped = true;
@@ -124,11 +131,17 @@ static void handle_map(struct wl_listener *listener, void *data) {
 		layer_take_focus(l);
 	}
 	input_cursor_refresh(l->server);
+	if (is_overlay(l)) {
+		fade_in(l->server, l->scene->tree, "overlay");
+	}
 }
 
 static void handle_unmap(struct wl_listener *listener, void *data) {
 	struct akasha_layer *l = wl_container_of(listener, l, unmap);
 	l->mapped = false;
+	if (is_overlay(l)) {
+		fade_out(l->server, l->scene->tree, "overlay");
+	}
 	layer_drop_focus(l);
 	layers_arrange(l->server);
 	idle_inhibit_update(l->server);

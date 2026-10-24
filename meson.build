@@ -101,6 +101,7 @@ akasha_exe = executable(
 		'src/input.c',
 		'src/ipc.c',
 		'src/layer.c',
+		'src/fade.c',
 		'src/main.c',
 		'src/output.c',
 		'src/pane.c',

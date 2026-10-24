@@ -62,6 +62,8 @@ static void config_defaults(struct akasha_config *c) {
 	c->border_width = border_width;
 	c->repeat_rate = repeat_rate;
 	c->repeat_delay = repeat_delay;
+	c->fade = default_fade;
+	c->fade_ms = default_fade_ms;
 	c->bindings = calloc(keys_len, sizeof(struct binding));
 	for (size_t i = 0; i < keys_len; i++) {
 		c->bindings[i] = (struct binding){ .keys = { { keys[i].mods, keys[i].keysym } },
@@ -620,6 +622,22 @@ static bool parse_line(struct akasha_server *server, struct akasha_config *c, ch
 		free(c->cursor_theme);
 		c->cursor_theme = strdup(rest);
 		c->cursor_size = n;
+		return true;
+	}
+	if (strcmp(cmd, "fade") == 0) {
+		/* fade on|off [MS] */
+		char *ms = rest + strcspn(rest, " \t");
+		if (*ms) {
+			*ms++ = '\0';
+			ms += strspn(ms, " \t");
+		}
+		int n = c->fade_ms;
+		if ((strcmp(rest, "on") != 0 && strcmp(rest, "off") != 0) ||
+				(*ms && !parse_int(ms, 1, 2000, &n))) {
+			return false;
+		}
+		c->fade = strcmp(rest, "on") == 0;
+		c->fade_ms = n;
 		return true;
 	}
 	if (strcmp(cmd, "shelf") == 0) {

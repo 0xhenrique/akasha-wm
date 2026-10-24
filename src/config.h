@@ -19,6 +19,10 @@ const float border_color[4] = { 0.22f, 0.42f, 0.80f, 1.0f };
 const int repeat_rate = 25;
 const int repeat_delay = 600;
 
+/* fade on buffer switches and the overlay (`fade on 120` in the config) */
+const bool default_fade = false;
+const int default_fade_ms = 120;
+
 const struct keybinding keys[] = {
 	/* modifiers                keysym           function          argument */
 	{ MOD,                      XKB_KEY_Return,  spawn,            { .s = "xfce4-terminal" } },
