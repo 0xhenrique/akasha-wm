@@ -15,6 +15,12 @@ if [ -z "$XDG_RUNTIME_DIR" ]; then
 fi
 unset DISPLAY WAYLAND_DISPLAY AKASHA_SOCKET
 export XDG_CONFIG_HOME="$tmp/config"
+# the shelf writes images here, never in the real ~/.cache; fontconfig keeps
+# its cache (rebuilding it takes the overlay seconds)
+real_cache=${XDG_CACHE_HOME:-$HOME/.cache}
+mkdir -p "$tmp/cache"
+[ -d "$real_cache/fontconfig" ] && ln -s "$real_cache/fontconfig" "$tmp/cache/fontconfig"
+export XDG_CACHE_HOME="$tmp/cache"
 export WLR_BACKENDS=headless WLR_RENDERER=pixman WLR_HEADLESS_OUTPUTS="${2:-1}"
 export PATH="$TESTDIR:$BUILD:$PATH"
 export TEST_TMP="$tmp" TEST_SRC="$src" COMPOSITOR_LOG="$tmp/compositor.log"

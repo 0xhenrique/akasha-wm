@@ -35,6 +35,7 @@ struct item {
 	char *data;
 	size_t len;
 	char label[160];
+	char *file; /* an image written out to the cache (overlay-shelf.c), or NULL */
 };
 
 /* An installed application, from its .desktop file (overlay-apps.c) */

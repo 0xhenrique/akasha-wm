@@ -1,4 +1,5 @@
 #define _GNU_SOURCE
+#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <poll.h>
@@ -6,6 +7,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
+#include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
 #include "overlay.h"
@@ -20,19 +22,24 @@ static const char *text_aliases[] = {
 /* Preference when choosing what to keep from an offer. */
 static int mime_rank(const char *mime) {
 	if (strcmp(mime, "text/uri-list") == 0) {
-		return 5;
+		return 50;
 	}
 	if (strcmp(mime, "image/png") == 0) {
-		return 4;
+		return 40;
+	}
+	/* pictures from apps that offer no PNG */
+	if (strcmp(mime, "image/jpeg") == 0 || strcmp(mime, "image/webp") == 0 ||
+			strcmp(mime, "image/gif") == 0 || strcmp(mime, "image/bmp") == 0) {
+		return 35;
 	}
 	if (strcmp(mime, "text/plain;charset=utf-8") == 0) {
-		return 3;
+		return 30;
 	}
 	if (strcmp(mime, "UTF8_STRING") == 0) {
-		return 2;
+		return 20;
 	}
 	if (strcmp(mime, "text/plain") == 0) {
-		return 1;
+		return 10;
 	}
 	return 0;
 }
@@ -83,6 +90,8 @@ static struct transfer *transfer_new(struct overlay *o, int fd) {
 
 static void shelf_push(struct overlay *o, char *mime, char *data, size_t len);
 static void dnd_offer_destroy(struct wl_data_offer *offer);
+static void item_drop(struct overlay *o, struct item *item);
+static bool cache_dir(char *buf, size_t size, bool create);
 
 static void transfer_end(struct overlay *o, struct transfer *t, bool complete) {
 	close(t->fd);
@@ -123,20 +132,20 @@ static void transfer_read(struct overlay *o, int fd, const char *mime,
 	t->dnd_offer = dnd_offer;
 }
 
-/* Sends a copy of an item, so it can change on the shelf meanwhile */
-static void transfer_write(struct overlay *o, int fd, const struct item *item) {
+/* Sends a copy of the data, so the item can change on the shelf meanwhile */
+static void transfer_write(struct overlay *o, int fd, const char *data, size_t len) {
 	struct transfer *t = transfer_new(o, fd);
 	if (!t) {
 		return;
 	}
 	t->writing = true;
-	t->data = malloc(item->len ? item->len : 1);
+	t->data = malloc(len ? len : 1);
 	if (!t->data) {
 		transfer_end(o, t, false);
 		return;
 	}
-	memcpy(t->data, item->data, item->len);
-	t->len = item->len;
+	memcpy(t->data, data, len);
+	t->len = len;
 }
 
 static void transfer_progress(struct overlay *o, struct transfer *t) {
@@ -237,21 +246,190 @@ void shelf_finish(struct overlay *o) {
 			transfer_end(o, &o->transfers[j], false);
 		}
 	}
+	/* the files of images go with us */
+	while (o->n_shelf > 0) {
+		item_drop(o, &o->shelf[--o->n_shelf]);
+	}
+	item_drop(o, &o->clip_item);
+	item_drop(o, &o->drag_item);
+}
+
+/*
+ * Images go out as files too. Web pages (image search, imgur, WhatsApp Web)
+ * take a dropped or pasted file, which browsers make from text/uri-list, but
+ * not bare image/png bytes. So when an image item is copied or dragged out
+ * it's written to the cache, $XDG_CACHE_HOME/akasha/shelf/DISPLAY/, and also
+ * offered as text/uri-list. The file goes when no item refers to it any more
+ * (removed, pushed off the shelf, shelf cleared or locked) and at exit.
+ */
+static bool is_image(const char *mime) {
+	return strncmp(mime, "image/", 6) == 0;
+}
+
+static const char *image_ext(const char *mime) {
+	static const char *const exts[][2] = {
+		{ "image/png", "png" }, { "image/jpeg", "jpg" }, { "image/gif", "gif" },
+		{ "image/webp", "webp" }, { "image/bmp", "bmp" }, { "image/svg+xml", "svg" },
+		{ "image/avif", "avif" }, { "image/tiff", "tiff" },
+	};
+	for (size_t i = 0; i < LENGTH(exts); i++) {
+		if (strcmp(mime, exts[i][0]) == 0) {
+			return exts[i][1];
+		}
+	}
+	return "img";
+}
+
+/* The cache directory, made if needed; false if there's no home */
+static bool cache_dir(char *buf, size_t size, bool create) {
+	const char *xdg = getenv("XDG_CACHE_HOME"), *home = getenv("HOME");
+	const char *display = getenv("WAYLAND_DISPLAY");
+	char base[4096];
+	if (xdg && *xdg == '/') {
+		snprintf(base, sizeof(base), "%s", xdg);
+	} else if (home && *home) {
+		snprintf(base, sizeof(base), "%s/.cache", home);
+	} else {
+		return false;
+	}
+	/* one per akasha instance: a nested one doesn't touch the session's files */
+	int n = snprintf(buf, size, "%s/akasha/shelf/%s", base,
+		display && *display && !strchr(display, '/') ? display : "default");
+	if (n < 0 || (size_t)n >= size || (size_t)n >= 4096) {
+		return false;
+	}
+	if (create) {
+		char path[4096];
+		snprintf(path, sizeof(path), "%s", buf);
+		for (char *p = path + strlen(base) + 1; ; p++) {
+			if (*p == '/' || *p == '\0') {
+				char c = *p;
+				*p = '\0';
+				if (mkdir(path, 0700) < 0 && errno != EEXIST) {
+					return false;
+				}
+				if (!c) {
+					break;
+				}
+				*p = c;
+			}
+		}
+	}
+	return true;
+}
+
+/* Writes an image item out (once; same content, same file) */
+static void item_write_file(struct item *item) {
+	if (!is_image(item->mime) || (item->file && access(item->file, F_OK) == 0)) {
+		return;
+	}
+	char dir[4096];
+	if (!cache_dir(dir, sizeof(dir), true)) {
+		return;
+	}
+	uint64_t hash = 1469598103934665603ULL; /* FNV-1a */
+	for (size_t i = 0; i < item->len; i++) {
+		hash = (hash ^ (unsigned char)item->data[i]) * 1099511628211ULL;
+	}
+	char path[4200], tmp[4300];
+	snprintf(path, sizeof(path), "%s/image-%016llx.%s", dir, (unsigned long long)hash,
+		image_ext(item->mime));
+	snprintf(tmp, sizeof(tmp), "%s.tmp", path);
+	int fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
+	if (fd < 0) {
+		return;
+	}
+	size_t off = 0;
+	while (off < item->len) {
+		ssize_t n = write(fd, item->data + off, item->len - off);
+		if (n < 0 && errno == EINTR) {
+			continue;
+		}
+		if (n <= 0) {
+			break;
+		}
+		off += n;
+	}
+	if (close(fd) < 0 || off != item->len || rename(tmp, path) < 0) {
+		unlink(tmp);
+		return;
+	}
+	free(item->file);
+	item->file = strdup(path);
+}
+
+static bool file_used(struct overlay *o, const char *file) {
+	for (size_t i = 0; i < o->n_shelf; i++) {
+		if (o->shelf[i].file && strcmp(o->shelf[i].file, file) == 0) {
+			return true;
+		}
+	}
+	return (o->clip_item.file && strcmp(o->clip_item.file, file) == 0) ||
+		(o->drag_item.file && strcmp(o->drag_item.file, file) == 0);
+}
+
+/* "file:///path\r\n", the path percent-encoded */
+static char *file_uri(const char *path, size_t *len) {
+	size_t cap = strlen(path) * 3 + 16;
+	char *uri = malloc(cap);
+	if (!uri) {
+		return NULL;
+	}
+	size_t n = snprintf(uri, cap, "file://");
+	for (const unsigned char *p = (const unsigned char *)path; *p; p++) {
+		if ((*p >= 'a' && *p <= 'z') || (*p >= 'A' && *p <= 'Z') || (*p >= '0' && *p <= '9') ||
+				strchr("/-._~", *p)) {
+			uri[n++] = *p;
+		} else {
+			n += snprintf(uri + n, cap - n, "%%%02X", *p);
+		}
+	}
+	n += snprintf(uri + n, cap - n, "\r\n");
+	*len = n;
+	return uri;
 }
 
 static void item_free(struct item *item) {
 	free(item->mime);
 	free(item->data);
+	free(item->file);
 	memset(item, 0, sizeof(*item));
 }
 
-static void item_copy(struct item *dst, const struct item *src) {
-	item_free(dst);
+/* Frees an item, and its file unless another item still has it */
+static void item_drop(struct overlay *o, struct item *item) {
+	char *file = item->file;
+	item->file = NULL;
+	item_free(item);
+	if (file && !file_used(o, file)) {
+		unlink(file);
+	}
+	free(file);
+}
+
+static void item_copy(struct overlay *o, struct item *dst, const struct item *src) {
+	item_drop(o, dst);
 	dst->mime = strdup(src->mime);
-	dst->data = malloc(src->len);
+	dst->data = malloc(src->len ? src->len : 1);
 	memcpy(dst->data, src->data, src->len);
 	dst->len = src->len;
+	dst->file = src->file ? strdup(src->file) : NULL;
 	memcpy(dst->label, src->label, sizeof(dst->label));
+}
+
+/* What an item sends for a MIME type: a file of it for text/uri-list */
+static void item_send(struct overlay *o, int fd, const struct item *item, const char *mime) {
+	if (item->file && strcmp(mime, "text/uri-list") == 0 &&
+			strcmp(item->mime, "text/uri-list") != 0) {
+		size_t len;
+		char *uri = file_uri(item->file, &len);
+		if (uri) {
+			transfer_write(o, fd, uri, len);
+			free(uri);
+			return;
+		}
+	}
+	transfer_write(o, fd, item->data, item->len);
 }
 
 static void item_label(struct item *item) {
@@ -311,7 +489,7 @@ static void shelf_push(struct overlay *o, char *mime, char *data, size_t len) {
 		}
 	}
 	if (o->n_shelf == SHELF_MAX) {
-		item_free(&o->shelf[--o->n_shelf]);
+		item_drop(o, &o->shelf[--o->n_shelf]);
 	}
 	memmove(&o->shelf[1], &o->shelf[0], o->n_shelf * sizeof(struct item));
 	memset(&o->shelf[0], 0, sizeof(struct item));
@@ -328,7 +506,7 @@ void shelf_remove(struct overlay *o, size_t index) {
 	if (index >= o->n_shelf) {
 		return;
 	}
-	item_free(&o->shelf[index]);
+	item_drop(o, &o->shelf[index]);
 	memmove(&o->shelf[index], &o->shelf[index + 1],
 		(o->n_shelf - index - 1) * sizeof(struct item));
 	memset(&o->shelf[--o->n_shelf], 0, sizeof(struct item));
@@ -343,6 +521,9 @@ void shelf_remove(struct overlay *o, size_t index) {
 
 static void offer_item(struct item *item, void (*offer)(void *, const char *), void *source) {
 	offer(source, item->mime);
+	if (item->file) {
+		offer(source, "text/uri-list"); /* an image as a file, for web pages */
+	}
 	if (is_text(item->mime)) {
 		for (size_t i = 0; i < LENGTH(text_aliases); i++) {
 			if (strcmp(text_aliases[i], item->mime) != 0) {
@@ -357,7 +538,7 @@ static void offer_item(struct item *item, void (*offer)(void *, const char *), v
 static void clip_send(void *data, struct ext_data_control_source_v1 *source,
 		const char *mime, int32_t fd) {
 	struct overlay *o = data;
-	transfer_write(o, fd, &o->clip_item);
+	item_send(o, fd, &o->clip_item, mime);
 }
 
 static void clip_cancelled(void *data, struct ext_data_control_source_v1 *source) {
@@ -365,7 +546,7 @@ static void clip_cancelled(void *data, struct ext_data_control_source_v1 *source
 	ext_data_control_source_v1_destroy(source);
 	if (o->clip_source == source) {
 		o->clip_source = NULL;
-		item_free(&o->clip_item);
+		item_drop(o, &o->clip_item);
 	}
 }
 
@@ -385,7 +566,8 @@ void shelf_set_clipboard(struct overlay *o, size_t index) {
 	if (o->clip_source) {
 		ext_data_control_source_v1_destroy(o->clip_source);
 	}
-	item_copy(&o->clip_item, &o->shelf[index]);
+	item_write_file(&o->shelf[index]);
+	item_copy(o, &o->clip_item, &o->shelf[index]);
 	o->clip_source = ext_data_control_manager_v1_create_data_source(o->dcm);
 	ext_data_control_source_v1_add_listener(o->clip_source, &clip_source_listener, o);
 	offer_item(&o->clip_item, clip_offer_mime, o->clip_source);
@@ -466,7 +648,7 @@ static void drag_end(struct overlay *o, struct wl_data_source *source) {
 	wl_data_source_destroy(source);
 	if (o->drag_source == source) {
 		o->drag_source = NULL;
-		item_free(&o->drag_item);
+		item_drop(o, &o->drag_item);
 	}
 }
 
@@ -475,7 +657,7 @@ static void drag_target(void *data, struct wl_data_source *source, const char *m
 
 static void drag_send(void *data, struct wl_data_source *source, const char *mime, int32_t fd) {
 	struct overlay *o = data;
-	transfer_write(o, fd, &o->drag_item);
+	item_send(o, fd, &o->drag_item, mime);
 }
 
 static void drag_cancelled(void *data, struct wl_data_source *source) {
@@ -506,7 +688,8 @@ void shelf_start_drag(struct overlay *o, size_t index) {
 	if (!o->data_device || index >= o->n_shelf || o->drag_source) {
 		return;
 	}
-	item_copy(&o->drag_item, &o->shelf[index]);
+	item_write_file(&o->shelf[index]);
+	item_copy(o, &o->drag_item, &o->shelf[index]);
 	o->drag_source = wl_data_device_manager_create_data_source(o->ddm);
 	wl_data_source_add_listener(o->drag_source, &drag_source_listener, o);
 	offer_item(&o->drag_item, drag_offer_mime, o->drag_source);
@@ -634,6 +817,20 @@ void shelf_init(struct overlay *o) {
 		o->dc_device = ext_data_control_manager_v1_get_data_device(o->dcm, o->seat);
 		ext_data_control_device_v1_add_listener(o->dc_device, &dc_device_listener, o);
 	}
+	/* files left by an overlay of this display that died */
+	char dir[4096];
+	DIR *d = cache_dir(dir, sizeof(dir), false) ? opendir(dir) : NULL;
+	struct dirent *e;
+	while (d && (e = readdir(d))) {
+		if (strncmp(e->d_name, "image-", 6) == 0) {
+			char path[4400];
+			snprintf(path, sizeof(path), "%s/%s", dir, e->d_name);
+			unlink(path);
+		}
+	}
+	if (d) {
+		closedir(d);
+	}
 }
 
 /* Case-insensitive search in a buffer that needn't end in a NUL */
@@ -679,6 +876,6 @@ void shelf_clear_all(struct overlay *o) {
 	if (o->clip_source) {
 		ext_data_control_source_v1_destroy(o->clip_source);
 		o->clip_source = NULL;
-		item_free(&o->clip_item);
+		item_drop(o, &o->clip_item);
 	}
 }
