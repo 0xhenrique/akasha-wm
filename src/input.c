@@ -190,6 +190,7 @@ static bool handle_binding(struct akasha_server *server,
 		if (!b->func) {
 			return n > 1; /* unbound: a single key goes to the client */
 		}
+		server->bind_ran = b;
 		b->func(server, &b->arg);
 		return true;
 	}
@@ -203,6 +204,65 @@ static bool handle_binding(struct akasha_server *server,
 		return true;
 	}
 	return false;
+}
+
+/* While locked only single keys bound with --locked run (volume keys) */
+static bool handle_locked_binding(struct akasha_server *server,
+		uint32_t mods, xkb_keysym_t sym) {
+	struct akasha_config *c = &server->config;
+	struct key_combo key = { mods, sym };
+	for (size_t i = c->n_bindings; i-- > 0;) {
+		struct binding *b = &c->bindings[i];
+		if (b->n_keys != 1 || !binding_starts_with(server, b, &key, 1)) {
+			continue;
+		}
+		if (!b->locked || !b->func) {
+			return false;
+		}
+		server->bind_ran = b;
+		b->func(server, &b->arg);
+		return true;
+	}
+	return false;
+}
+
+/* --repeat: a held key runs its binding again, at the keyboard's repeat rate */
+void bind_repeat_stop(struct akasha_server *server) {
+	server->bind_repeat = NULL;
+	if (server->bind_repeat_timer) {
+		wl_event_source_timer_update(server->bind_repeat_timer, 0);
+	}
+}
+
+static int bind_repeat_tick(void *data) {
+	struct akasha_server *server = data;
+	struct binding *b = server->bind_repeat;
+	if (!b || (server->locked && !b->locked) || server->config.repeat_rate <= 0) {
+		bind_repeat_stop(server);
+		return 0;
+	}
+	b->func(server, &b->arg);
+	/* the binding may have reloaded the config (bindings freed) */
+	if (server->bind_repeat == b) {
+		int ms = 1000 / server->config.repeat_rate;
+		wl_event_source_timer_update(server->bind_repeat_timer, ms > 0 ? ms : 1);
+	}
+	return 0;
+}
+
+static void bind_repeat_start(struct akasha_server *server, struct binding *b,
+		uint32_t keycode) {
+	if (server->config.repeat_rate <= 0) {
+		return;
+	}
+	if (!server->bind_repeat_timer) {
+		server->bind_repeat_timer = wl_event_loop_add_timer(
+			wl_display_get_event_loop(server->wl_display), bind_repeat_tick, server);
+	}
+	server->bind_repeat = b;
+	server->bind_repeat_keycode = keycode;
+	int delay = server->config.repeat_delay;
+	wl_event_source_timer_update(server->bind_repeat_timer, delay > 0 ? delay : 1);
 }
 
 static void keyboard_handle_modifiers(struct wl_listener *listener, void *data) {
@@ -295,21 +355,31 @@ static void keyboard_handle_key(struct wl_listener *listener, void *data) {
 
 	bool handled = false;
 	if (pressed) {
+		/* another key stops a repeating binding, like key repeat */
+		bind_repeat_stop(server);
 		if (server->locked) {
 			sequence_cancel(server);
 		}
 		/* before running it, in case the binding moves keyboard focus */
 		key_swallow(server, event->keycode);
+		server->bind_ran = NULL;
 		for (int i = 0; i < nsyms && !handled; i++) {
 			handled = handle_builtin_binding(server, mods, syms[i]) ||
-				(!server->locked && (server->register_pending ?
+				(server->locked ? handle_locked_binding(server, mods, syms[i]) :
+					server->register_pending ?
 					layout_register_key(server, syms[i]) :
-					handle_binding(server, mods, syms[i])));
+					handle_binding(server, mods, syms[i]));
 		}
 		if (!handled) {
 			key_unswallow(server, event->keycode);
+		} else if (server->bind_ran && server->bind_ran->repeat) {
+			bind_repeat_start(server, server->bind_ran, event->keycode);
 		}
+		server->bind_ran = NULL;
 	} else {
+		if (server->bind_repeat && event->keycode == server->bind_repeat_keycode) {
+			bind_repeat_stop(server);
+		}
 		handled = key_unswallow(server, event->keycode);
 	}
 
@@ -331,6 +401,8 @@ static void keyboard_handle_destroy(struct wl_listener *listener, void *data) {
 	wl_list_remove(&keyboard->key.link);
 	wl_list_remove(&keyboard->destroy.link);
 	wl_list_remove(&keyboard->link);
+	/* its held key will never be released */
+	bind_repeat_stop(keyboard->server);
 	free(keyboard);
 }
 
@@ -960,6 +1032,10 @@ void input_init(struct akasha_server *server) {
 }
 
 void input_finish(struct akasha_server *server) {
+	if (server->bind_repeat_timer) {
+		wl_event_source_remove(server->bind_repeat_timer);
+		server->bind_repeat_timer = NULL;
+	}
 	wl_list_remove(&server->cursor_motion.link);
 	wl_list_remove(&server->cursor_motion_absolute.link);
 	wl_list_remove(&server->cursor_button.link);

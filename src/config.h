@@ -50,6 +50,17 @@ const struct keybinding keys[] = {
 	{ MOD,                      XKB_KEY_l,       focus_right,      { 0 } },
 };
 
+/* More default keys, in config file syntax. Volume through pactl, which
+ * PulseAudio and PipeWire (pipewire-pulse) both answer; held keys repeat,
+ * and they work on the lock screen. */
+const char *const default_binds[] = {
+	"bind --locked --repeat XF86AudioRaiseVolume spawn pactl set-sink-volume @DEFAULT_SINK@ +5%",
+	"bind --locked --repeat XF86AudioLowerVolume spawn pactl set-sink-volume @DEFAULT_SINK@ -5%",
+	"bind --locked XF86AudioMute spawn pactl set-sink-mute @DEFAULT_SINK@ toggle",
+	"bind --locked XF86AudioMicMute spawn pactl set-source-mute @DEFAULT_SOURCE@ toggle",
+	NULL,
+};
+
 /* The overlay's status line, in config file syntax without "status"; any
  * status line in the config replaces all of these */
 const char *const status_slots[] = {

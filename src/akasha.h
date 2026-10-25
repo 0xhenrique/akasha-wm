@@ -250,6 +250,10 @@ struct akasha_server {
 	struct wl_event_source *overlay_ping_timer; /* notices a hung overlay */
 	struct wl_list fades; /* fade.c */
 	struct wl_event_source *fade_timer;
+	/* a held key whose binding repeats (input.c) */
+	struct binding *bind_repeat, *bind_ran;
+	uint32_t bind_repeat_keycode;
+	struct wl_event_source *bind_repeat_timer;
 	uint32_t overlay_ping_token;
 	time_t overlay_ping_sent; /* 0: no ping waiting for its pong */
 
@@ -399,6 +403,8 @@ struct binding {
 	void (*func)(struct akasha_server *server, const Arg *arg);
 	Arg arg;
 	char *owned; /* arg string from the config file */
+	bool locked; /* also runs while the session is locked */
+	bool repeat; /* runs again while the key is held, at the keyboard repeat rate */
 };
 
 /* config.c */
@@ -415,6 +421,7 @@ extern const int repeat_rate;
 extern const int repeat_delay;
 extern const struct keybinding keys[];
 extern const size_t keys_len;
+extern const char *const default_binds[];
 extern const char *const status_slots[];
 
 /* main.c */
@@ -545,6 +552,7 @@ void input_init(struct akasha_server *server);
 void input_finish(struct akasha_server *server);
 void input_cursor_refresh(struct akasha_server *server);
 void move_end(struct akasha_server *server);
+void bind_repeat_stop(struct akasha_server *server);
 void keyboard_enter(struct akasha_server *server, struct wlr_surface *surface, bool bypass_grab);
 void input_apply_config(struct akasha_server *server);
 void cursor_theme_apply(struct akasha_server *server);

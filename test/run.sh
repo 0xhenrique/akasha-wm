@@ -22,7 +22,9 @@ mkdir -p "$tmp/cache"
 [ -d "$real_cache/fontconfig" ] && ln -s "$real_cache/fontconfig" "$tmp/cache/fontconfig"
 export XDG_CACHE_HOME="$tmp/cache"
 export WLR_BACKENDS=headless WLR_RENDERER=pixman WLR_HEADLESS_OUTPUTS="${2:-1}"
-export PATH="$TESTDIR:$BUILD:$PATH"
+# $tmp/bin first: tests put fake commands there (pactl...)
+mkdir -p "$tmp/bin"
+export PATH="$tmp/bin:$TESTDIR:$BUILD:$PATH"
 export TEST_TMP="$tmp" TEST_SRC="$src" COMPOSITOR_LOG="$tmp/compositor.log"
 
 cat > "$tmp/driver.sh" <<DRIVER

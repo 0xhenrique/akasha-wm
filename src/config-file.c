@@ -143,7 +143,7 @@ static bool parse_color(const char *s, float out[4]) {
  * it spells the modifier differently (Super+x over the default MOD+x). With no
  * action (unbind), the key is left to the client.
  */
-static void bind_set(struct akasha_config *c, const struct key_combo *keys, size_t n_keys,
+static struct binding *bind_set(struct akasha_config *c, const struct key_combo *keys, size_t n_keys,
 		const struct action *action, const char *arg) {
 	for (size_t i = 0; i < c->n_bindings; i++) {
 		if (c->bindings[i].n_keys == n_keys &&
@@ -161,6 +161,7 @@ static void bind_set(struct akasha_config *c, const struct key_combo *keys, size
 		.owned = arg ? strdup(arg) : NULL };
 	memcpy(b->keys, keys, n_keys * sizeof(*keys));
 	b->arg.s = b->owned;
+	return b;
 }
 
 /* Whole-string numbers within bounds: atoi/sscanf took "99999999999" (undefined
@@ -544,11 +545,26 @@ static bool parse_line(struct akasha_server *server, struct akasha_config *c, ch
 		return true;
 	}
 	if (strcmp(cmd, "bind") == 0 || strcmp(cmd, "unbind") == 0) {
-		/* bind KEY [KEY...] ACTION [ARG]: the keys end at the first action name */
+		/* bind [--locked] [--repeat] KEY [KEY...] ACTION [ARG]: the keys end
+		 * at the first action name */
+		bool locked = false, repeat = false;
+		char *word = rest, *arg = NULL;
+		while (strcmp(cmd, "bind") == 0 && strncmp(word, "--", 2) == 0) {
+			char *end = word + strcspn(word, " \t");
+			char *next = *end ? end + 1 + strspn(end + 1, " \t") : end;
+			*end = '\0';
+			if (strcmp(word, "--locked") == 0) {
+				locked = true;
+			} else if (strcmp(word, "--repeat") == 0) {
+				repeat = true;
+			} else {
+				return false;
+			}
+			word = next;
+		}
 		struct key_combo keys[CHORD_MAX];
 		size_t n_keys = 0;
 		const struct action *action = NULL;
-		char *word = rest, *arg = NULL;
 		while (*word) {
 			char *end = word + strcspn(word, " \t");
 			char *next = *end ? end + 1 + strspn(end + 1, " \t") : end;
@@ -571,10 +587,13 @@ static bool parse_line(struct akasha_server *server, struct akasha_config *c, ch
 			bind_set(c, keys, n_keys, NULL, NULL);
 			return true;
 		}
-		if (!action || (action->func == spawn && !*arg)) {
+		/* only single keys repeat or work while locked */
+		if (!action || (action->func == spawn && !*arg) || ((locked || repeat) && n_keys > 1)) {
 			return false;
 		}
-		bind_set(c, keys, n_keys, action, *arg ? arg : NULL);
+		struct binding *b = bind_set(c, keys, n_keys, action, *arg ? arg : NULL);
+		b->locked = locked;
+		b->repeat = repeat;
 		return true;
 	}
 	if (strcmp(cmd, "autostart") == 0 && *rest) {
@@ -707,8 +726,18 @@ static void strip_comment(char *line) {
 }
 
 void config_load(struct akasha_server *server) {
+	/* the bindings are about to be freed */
+	bind_repeat_stop(server);
+	server->bind_ran = NULL;
 	struct akasha_config c = { 0 };
 	config_defaults(&c);
+	for (size_t i = 0; default_binds[i]; i++) {
+		char *line = strdup(default_binds[i]);
+		if (!parse_line(server, &c, line)) {
+			alog("config.h: cannot parse: %s", default_binds[i]);
+		}
+		free(line);
+	}
 	for (size_t i = 0; status_slots[i]; i++) {
 		char *line = strdup(status_slots[i]);
 		if (!parse_status(&c, line, false)) {
