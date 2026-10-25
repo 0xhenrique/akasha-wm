@@ -1,6 +1,7 @@
 #define _GNU_SOURCE
 #include <errno.h>
 #include <signal.h>
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -248,6 +249,7 @@ static const struct action actions[] = {
 	{ "focus-up", focus_up },
 	{ "focus-right", focus_right },
 	{ "reload", reload },
+	{ "unbind", key_unbind },
 	{ "power", output_power },
 };
 
@@ -372,4 +374,27 @@ void reload(struct akasha_server *server, const Arg *arg) {
 void overlay_toggle(struct akasha_server *server, const Arg *arg) {
 	const char *f[] = { "overlay", arg && arg->s ? arg->s : NULL };
 	ipc_event(server, f, f[1] ? 2 : 1);
+}
+
+void action_fail(struct akasha_server *server, const char *fmt, ...) {
+	va_list ap;
+	va_start(ap, fmt);
+	vsnprintf(server->action_error, sizeof(server->action_error), fmt, ap);
+	va_end(ap);
+	alog("%s", server->action_error);
+}
+
+/* Like Emacs' global-unset-key: KEY... goes to apps again, until the next
+ * reload (akasha never writes the config). The action stays in M-x. */
+void key_unbind(struct akasha_server *server, const Arg *arg) {
+	const char *keys = arg->s ? arg->s + strspn(arg->s, " \t") : "";
+	if (!*keys) {
+		action_fail(server, "unbind: which keys? (e.g. unbind MOD+b)");
+		return;
+	}
+	if (!config_unbind(server, keys)) {
+		action_fail(server, "unbind: cannot parse keys: %s", keys);
+		return;
+	}
+	alog("%s unbound until the next reload", keys);
 }

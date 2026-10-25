@@ -272,7 +272,12 @@ static void handle_command(struct ipc_client *client, char *line) {
 	if (action->func != spawn && action->func != output_power && action->func != reload) {
 		user_activity(server);
 	}
+	server->action_error[0] = '\0';
 	action->func(server, &a);
+	if (server->action_error[0]) {
+		reply_error(client, server->action_error);
+		return;
+	}
 	reply_ok(client);
 }
 

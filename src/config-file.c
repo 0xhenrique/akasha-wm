@@ -791,3 +791,15 @@ const struct output_config *config_output(struct akasha_server *server, const ch
 	}
 	return wildcard;
 }
+
+/* The unbind action: an unbind line, until the next reload */
+bool config_unbind(struct akasha_server *server, const char *keys) {
+	char line[512];
+	if (snprintf(line, sizeof(line), "unbind %s", keys) >= (int)sizeof(line)) {
+		return false;
+	}
+	/* the bindings may move */
+	bind_repeat_stop(server);
+	server->bind_ran = NULL;
+	return parse_line(server, &server->config, line);
+}

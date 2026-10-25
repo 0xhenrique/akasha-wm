@@ -253,6 +253,7 @@ struct akasha_server {
 	/* a held key whose binding repeats (input.c) */
 	struct binding *bind_repeat, *bind_ran;
 	uint32_t bind_repeat_keycode;
+	char action_error[256]; /* set by action_fail, for the IPC reply */
 	struct wl_event_source *bind_repeat_timer;
 	uint32_t overlay_ping_token;
 	time_t overlay_ping_sent; /* 0: no ping waiting for its pong */
@@ -460,6 +461,9 @@ void quit(struct akasha_server *server, const Arg *arg);
 void shelf_clear(struct akasha_server *server, const Arg *arg);
 void overlay_toggle(struct akasha_server *server, const Arg *arg);
 void reload(struct akasha_server *server, const Arg *arg);
+void key_unbind(struct akasha_server *server, const Arg *arg);
+/* an action that failed says why: akashactl gets it as its error */
+void action_fail(struct akasha_server *server, const char *fmt, ...);
 const struct action *action_find(const char *name);
 const struct action *action_list(size_t *n);
 const char *action_name(void (*func)(struct akasha_server *, const Arg *));
@@ -613,6 +617,7 @@ const char *output_headless_remove(struct akasha_server *server, const char *nam
 
 /* config-file.c */
 void config_load(struct akasha_server *server);
+bool config_unbind(struct akasha_server *server, const char *keys);
 void config_finish(struct akasha_server *server);
 const struct output_config *config_output(struct akasha_server *server, const char *name);
 
