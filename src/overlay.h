@@ -19,7 +19,6 @@
 #define ITEM_MAX (16 << 20)
 #define ROWS_MAX 64
 #define SCROLLBAR_W 6
-#define HINT_MAX 48
 
 struct buffer {
 	struct wl_buffer *wl;
@@ -183,17 +182,6 @@ struct overlay {
 	size_t n_buffer_rects;
 	struct rect shelf_rects[SHELF_MAX];
 	size_t n_shelf_rects;
-
-	/* which-key: what can follow a key sequence typed halfway (overlay.c) */
-	struct wl_surface *hint_surface;
-	struct zwlr_layer_surface_v1 *hint_layer;
-	struct buffer hint_buffers[2];
-	int hint_w, hint_h, hint_scale;
-	int hint_fd; /* shows it after a moment */
-	char hint_prefix[256];
-	char hint_keys[HINT_MAX][64];
-	char hint_labels[HINT_MAX][128];
-	size_t n_hint;
 
 	bool running;
 };

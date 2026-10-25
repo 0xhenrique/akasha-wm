@@ -2,8 +2,8 @@
 keys key:Shift_L
 sleep 0.3
 ctl actions > "$TEST_TMP/actions" || fail "actions"
-grep -q "^split-right	Super+3, Super+x 3$" "$TEST_TMP/actions" || fail "split-right keys: $(grep split-right "$TEST_TMP/actions")"
-grep -q "^overlay	Super+Shift+X, Super+x b$" "$TEST_TMP/actions" || fail "overlay keys"
+grep -q "^split-right	Super+3$" "$TEST_TMP/actions" || fail "split-right keys: $(grep split-right "$TEST_TMP/actions")"
+grep -q "^overlay	Super+Shift+X$" "$TEST_TMP/actions" || fail "overlay keys"
 grep -q "^reload	$" "$TEST_TMP/actions" || fail "an unbound action"
 
 window -a one

@@ -709,13 +709,6 @@ static void strip_comment(char *line) {
 void config_load(struct akasha_server *server) {
 	struct akasha_config c = { 0 };
 	config_defaults(&c);
-	for (size_t i = 0; chords[i]; i++) {
-		char *line = strdup(chords[i]);
-		if (!parse_line(server, &c, line)) {
-			alog("config.h: cannot parse: %s", chords[i]);
-		}
-		free(line);
-	}
 	for (size_t i = 0; status_slots[i]; i++) {
 		char *line = strdup(status_slots[i]);
 		if (!parse_status(&c, line, false)) {

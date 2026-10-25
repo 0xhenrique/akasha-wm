@@ -415,7 +415,6 @@ extern const int repeat_rate;
 extern const int repeat_delay;
 extern const struct keybinding keys[];
 extern const size_t keys_len;
-extern const char *const chords[];
 extern const char *const status_slots[];
 
 /* main.c */

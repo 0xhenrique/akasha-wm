@@ -710,169 +710,6 @@ void hide(struct overlay *o) {
 	}
 }
 
-
-/* which-key: after a moment, a strip at the bottom with the keys that can follow */
-
-#define HINT_DELAY_MS 500
-#define HINT_COL_W 300
-#define HINT_ROW_H 26
-#define HINT_PAD 16
-
-static int hint_height(struct overlay *o, int width) {
-	int cols = (width - 2 * HINT_PAD) / HINT_COL_W;
-	cols = cols < 1 ? 1 : cols;
-	int rows = ((int)o->n_hint + cols - 1) / cols;
-	return 2 * HINT_PAD + 28 + rows * HINT_ROW_H;
-}
-
-static void hint_render(struct overlay *o) {
-	if (!o->hint_layer || o->hint_w == 0) {
-		return;
-	}
-	int scale = o->hint_scale > 0 ? o->hint_scale : 1;
-	struct buffer *b = get_buffer(o, o->hint_buffers, o->hint_w * scale, o->hint_h * scale);
-	if (!b) {
-		return;
-	}
-	cairo_t *cr = cairo_create(b->cairo);
-	cairo_scale(cr, scale, scale);
-	cairo_set_operator(cr, CAIRO_OPERATOR_SOURCE);
-	set_color(cr, color_bg);
-	cairo_paint(cr);
-	cairo_set_operator(cr, CAIRO_OPERATOR_OVER);
-	char title[300];
-	/* "Super+x-" when keys can follow, a prompt as it is */
-	snprintf(title, sizeof(title), "%s%s", o->hint_prefix, o->n_hint ? "-" : "");
-	draw_text(cr, font_small, title, color_dim, HINT_PAD, HINT_PAD, o->hint_w - 2 * HINT_PAD,
-		NULL, NULL);
-	int cols = (o->hint_w - 2 * HINT_PAD) / HINT_COL_W;
-	cols = cols < 1 ? 1 : cols;
-	int rows = ((int)o->n_hint + cols - 1) / cols;
-	for (size_t i = 0; i < o->n_hint; i++) {
-		int x = HINT_PAD + (int)(i / rows) * HINT_COL_W, y = HINT_PAD + 28 + (int)(i % rows) * HINT_ROW_H;
-		int kw;
-		draw_text(cr, font_small, o->hint_keys[i], color_fg, x, y, 110, &kw, NULL);
-		bool prefix = strcmp(o->hint_labels[i], "+prefix") == 0;
-		draw_text(cr, font_small, o->hint_labels[i], prefix ? color_sel : color_dim,
-			x + (kw < 100 ? 100 : kw + 10), y, HINT_COL_W - 120, NULL, NULL);
-	}
-	cairo_destroy(cr);
-	cairo_surface_flush(b->cairo);
-	wl_surface_set_buffer_scale(o->hint_surface, scale);
-	wl_surface_attach(o->hint_surface, b->wl, 0, 0);
-	wl_surface_damage_buffer(o->hint_surface, 0, 0, b->width, b->height);
-	wl_surface_commit(o->hint_surface);
-	b->busy = true;
-}
-
-static void handle_hint_configure(void *data, struct zwlr_layer_surface_v1 *surface,
-		uint32_t serial, uint32_t width, uint32_t height) {
-	struct overlay *o = data;
-	zwlr_layer_surface_v1_ack_configure(surface, serial);
-	o->hint_w = width;
-	o->hint_h = height;
-	int want = hint_height(o, width);
-	if ((int)height != want) {
-		zwlr_layer_surface_v1_set_size(surface, 0, want);
-		wl_surface_commit(o->hint_surface);
-		return;
-	}
-	hint_render(o);
-}
-
-static void hint_hide(struct overlay *o);
-
-static void handle_hint_closed(void *data, struct zwlr_layer_surface_v1 *surface) {
-	hint_hide(data);
-}
-
-static const struct zwlr_layer_surface_v1_listener hint_layer_listener = {
-	.configure = handle_hint_configure,
-	.closed = handle_hint_closed,
-};
-
-static void handle_hint_scale(void *data, struct wl_surface *surface, int32_t scale) {
-	struct overlay *o = data;
-	if (scale != o->hint_scale) {
-		o->hint_scale = scale;
-		hint_render(o);
-	}
-}
-
-static const struct wl_surface_listener hint_surface_listener = {
-	.enter = handle_surface_enter,
-	.leave = handle_surface_leave,
-	.preferred_buffer_scale = handle_hint_scale,
-	.preferred_buffer_transform = handle_preferred_transform,
-};
-
-static void hint_show(struct overlay *o) {
-	if (o->hint_layer) {
-		return;
-	}
-	o->hint_surface = wl_compositor_create_surface(o->compositor);
-	wl_surface_add_listener(o->hint_surface, &hint_surface_listener, o);
-	/* the pointer goes through it */
-	struct wl_region *empty = wl_compositor_create_region(o->compositor);
-	wl_surface_set_input_region(o->hint_surface, empty);
-	wl_region_destroy(empty);
-	o->hint_layer = zwlr_layer_shell_v1_get_layer_surface(o->layer_shell, o->hint_surface,
-		NULL, ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY, "akasha-hint");
-	zwlr_layer_surface_v1_set_anchor(o->hint_layer, ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM |
-		ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT | ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT);
-	zwlr_layer_surface_v1_set_size(o->hint_layer, 0, hint_height(o, 1280));
-	zwlr_layer_surface_v1_set_exclusive_zone(o->hint_layer, -1);
-	zwlr_layer_surface_v1_set_keyboard_interactivity(o->hint_layer,
-		ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_NONE);
-	zwlr_layer_surface_v1_add_listener(o->hint_layer, &hint_layer_listener, o);
-	o->hint_w = o->hint_h = 0;
-	wl_surface_commit(o->hint_surface);
-}
-
-static void hint_hide(struct overlay *o) {
-	struct itimerspec off = { 0 };
-	timerfd_settime(o->hint_fd, 0, &off, NULL);
-	if (!o->hint_layer) {
-		return;
-	}
-	zwlr_layer_surface_v1_destroy(o->hint_layer);
-	wl_surface_destroy(o->hint_surface);
-	o->hint_layer = NULL;
-	o->hint_surface = NULL;
-	for (size_t i = 0; i < LENGTH(o->hint_buffers); i++) {
-		buffer_destroy(&o->hint_buffers[i]);
-	}
-}
-
-/* "chord<TAB>PREFIX<TAB>KEY<TAB>LABEL..." from akasha */
-static void hint_update(struct overlay *o, const char *line) {
-	char copy[4096];
-	snprintf(copy, sizeof(copy), "%s", line);
-	char *save, *field = strtok_r(copy, "\t", &save); /* "chord" */
-	field = strtok_r(NULL, "\t", &save);
-	snprintf(o->hint_prefix, sizeof(o->hint_prefix), "%s", field ? field : "");
-	o->n_hint = 0;
-	char *key;
-	while (o->n_hint < HINT_MAX && (key = strtok_r(NULL, "\t", &save))) {
-		char *label = strtok_r(NULL, "\t", &save);
-		snprintf(o->hint_keys[o->n_hint], sizeof(o->hint_keys[0]), "%s", key);
-		snprintf(o->hint_labels[o->n_hint], sizeof(o->hint_labels[0]), "%s", label ? label : "");
-		o->n_hint++;
-	}
-	if (o->hint_layer) {
-		/* a longer sequence: same strip, new keys, maybe another height */
-		int want = hint_height(o, o->hint_w);
-		if (o->hint_w && want != o->hint_h) {
-			zwlr_layer_surface_v1_set_size(o->hint_layer, 0, want);
-			wl_surface_commit(o->hint_surface);
-		} else {
-			hint_render(o);
-		}
-		return;
-	}
-	struct itimerspec spec = { .it_value = { .tv_nsec = HINT_DELAY_MS * 1000000L } };
-	timerfd_settime(o->hint_fd, 0, &spec, NULL);
-}
 /* M-x: the selected action, with what follows the first word as its argument */
 static void run_command(struct overlay *o, size_t match) {
 	const char *arg = strchr(o->query, ' ');
@@ -1426,10 +1263,6 @@ static const struct wl_registry_listener registry_listener = {
 /* Event stream */
 
 static void handle_event_line(struct overlay *o, const char *line) {
-	if (strncmp(line, "chord\t", 6) == 0) {
-		hint_update(o, line);
-		return;
-	}
 	/* akasha checking we're alive: a hung overlay gets restarted */
 	if (strncmp(line, "ping\t", 5) == 0) {
 		char cmd[64];
@@ -1446,10 +1279,6 @@ static void handle_event_line(struct overlay *o, const char *line) {
 	if (strcmp(line, "shelf\tclear") == 0) {
 		shelf_clear_all(o);
 		render(o);
-		return;
-	}
-	if (strcmp(line, "chord-end") == 0) {
-		hint_hide(o);
 		return;
 	}
 	/* "overlay" toggles; "overlay<TAB>commands" opens M-x, or switches to it */
@@ -1542,7 +1371,6 @@ int main(void) {
 	o.xkb = xkb_context_new(XKB_CONTEXT_NO_FLAGS);
 	o.repeat_fd = timerfd_create(CLOCK_MONOTONIC, TFD_CLOEXEC | TFD_NONBLOCK);
 	o.clock_fd = timerfd_create(CLOCK_MONOTONIC, TFD_CLOEXEC | TFD_NONBLOCK);
-	o.hint_fd = timerfd_create(CLOCK_MONOTONIC, TFD_CLOEXEC | TFD_NONBLOCK);
 
 	while (o.running) {
 		while (wl_display_prepare_read(o.display) != 0) {
@@ -1550,20 +1378,19 @@ int main(void) {
 		}
 		wl_display_flush(o.display);
 
-		struct pollfd fds[5 + LENGTH(o.transfers) + STATUS_SLOTS_MAX] = {
+		struct pollfd fds[4 + LENGTH(o.transfers) + STATUS_SLOTS_MAX] = {
 			{ .fd = wl_display_get_fd(o.display), .events = POLLIN },
 			{ .fd = o.ipc_fd, .events = POLLIN },
 			{ .fd = o.repeat_fd, .events = POLLIN },
 			{ .fd = o.clock_fd, .events = POLLIN },
-			{ .fd = o.hint_fd, .events = POLLIN },
 		};
-		size_t n_transfers = shelf_pollfds(&o, fds + 5);
-		size_t n_slots = slots_pollfds(&o, fds + 5 + n_transfers);
+		size_t n_transfers = shelf_pollfds(&o, fds + 4);
+		size_t n_slots = slots_pollfds(&o, fds + 4 + n_transfers);
 		int timeout = shelf_poll_timeout(&o), slots_timeout = slots_poll_timeout(&o);
 		if (timeout < 0 || (slots_timeout >= 0 && slots_timeout < timeout)) {
 			timeout = slots_timeout;
 		}
-		if (poll(fds, 5 + n_transfers + n_slots, timeout) < 0 && errno != EINTR) {
+		if (poll(fds, 4 + n_transfers + n_slots, timeout) < 0 && errno != EINTR) {
 			wl_display_cancel_read(o.display);
 			break;
 		}
@@ -1597,19 +1424,14 @@ int main(void) {
 			slots_refresh(&o);
 			render(&o);
 		}
-		if (fds[4].revents & POLLIN &&
-				read(o.hint_fd, &count, sizeof(count)) == sizeof(count)) {
-			hint_show(&o);
-		}
-		shelf_dispatch(&o, fds + 5, n_transfers);
-		slots_dispatch(&o, fds + 5 + n_transfers, n_slots);
+		shelf_dispatch(&o, fds + 4, n_transfers);
+		slots_dispatch(&o, fds + 4 + n_transfers, n_slots);
 	}
 
 	shelf_finish(&o);
 	slots_finish(&o);
 	apps_finish(&o);
 	status_finish(&o.status);
-	hint_hide(&o);
 	hide(&o);
 	wl_display_disconnect(o.display);
 	return 0;

@@ -50,23 +50,6 @@ const struct keybinding keys[] = {
 	{ MOD,                      XKB_KEY_l,       focus_right,      { 0 } },
 };
 
-/* Emacs-style key sequences, in config file syntax; MOD+x is like C-x */
-const char *const chords[] = {
-	"bind MOD+x 2 split-below",
-	"bind MOD+x 3 split-right",
-	"bind MOD+x 0 pane-close",
-	"bind MOD+x 1 pane-only",
-	"bind MOD+x o pane-next",
-	"bind MOD+x b overlay",
-	"bind MOD+x 4 b other-pane",
-	"bind MOD+x d pane-dedicate",
-	"bind MOD+x k kill",
-	"bind MOD+x Shift+k kill!",
-	"bind MOD+x r w layout-save",
-	"bind MOD+x r j layout-load",
-	NULL,
-};
-
 /* The overlay's status line, in config file syntax without "status"; any
  * status line in the config replaces all of these */
 const char *const status_slots[] = {
