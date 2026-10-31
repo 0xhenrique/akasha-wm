@@ -38,3 +38,9 @@ keys key:Super_L
 sleep 0.6
 keys type:one key:Return
 expect_state one current
+
+# every default key runs a named action, so any of them can be bound elsewhere
+for key in Return Tab n p q f b Shift+Q Shift+X 3 2 0 1 o s bracketright bracketleft z Shift+Z h j k l; do
+	grep -q "	\(.*, \)*Super+$key\(, .*\)*$" "$TEST_TMP/actions" || fail "Super+$key has no named action"
+done
+grep -q "^buffer-list	Super+b$" "$TEST_TMP/actions" || fail "buffer-list: $(grep buffer-list "$TEST_TMP/actions")"
