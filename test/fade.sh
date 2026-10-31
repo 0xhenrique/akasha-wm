@@ -32,6 +32,7 @@ expect_state one current
 # the overlay
 keys key:Super_L
 wait_until 'ctl fades | grep -q "^in overlay	"'
+sleep 0.6 # the overlay ready for keys, as in the other tests
 keys key:Escape
 wait_until 'ctl fades | grep -q "^out overlay	.*	[1-9][0-9]*$"'
 ctl fades | grep -q "^in overlay" && fail "still fading in after closing"
