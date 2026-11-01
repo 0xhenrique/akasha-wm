@@ -191,6 +191,14 @@ static void handle_command(struct ipc_client *client, char *line) {
 		reply_ok(client);
 		return;
 	}
+	if (strcmp(line, "shelf-budget") == 0) {
+		char mb[16];
+		snprintf(mb, sizeof(mb), "%d", server->config.shelf_budget_mb);
+		const char *f[] = { mb };
+		client_send(client, f, 1);
+		reply_ok(client);
+		return;
+	}
 	if (strcmp(line, "fades") == 0) {
 		fade_list(server, send_fields, client);
 		reply_ok(client);

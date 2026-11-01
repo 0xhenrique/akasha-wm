@@ -17,6 +17,10 @@
 #define LENGTH(a) (sizeof(a) / sizeof((a)[0]))
 #define SHELF_MAX 20
 #define ITEM_MAX (16 << 20)
+/* items this big live in a cache file, mapped: page cache, not our RAM */
+#define SPILL_MIN (1 << 20)
+/* all items together, unless the config says (shelf budget MB) */
+#define SHELF_BUDGET_DEFAULT (64u << 20)
 #define ROWS_MAX 64
 #define SCROLLBAR_W 6
 
@@ -34,7 +38,8 @@ struct item {
 	char *data;
 	size_t len;
 	char label[160];
-	char *file; /* an image written out to the cache (overlay-shelf.c), or NULL */
+	char *file; /* the data written out to the cache (overlay-shelf.c), or NULL */
+	bool mapped; /* data is a mapping of file, not malloc'd */
 };
 
 /* An installed application, from its .desktop file (overlay-apps.c) */
@@ -84,6 +89,7 @@ struct transfer {
 	int fd; /* -1: free */
 	bool writing;
 	char *data; /* reading: what came so far; writing: a copy of the item */
+	bool mapped; /* writing: data maps the item's file (a big item) */
 	size_t len, cap, off;
 	char *mime; /* reading: for the shelf item */
 	struct wl_data_offer *dnd_offer; /* reading a drop: finished at the end */
@@ -171,6 +177,7 @@ struct overlay {
 	char shelf_query[256]; /* typed while in the shelf: searches it */
 	int column; /* 0 buffers, 1 shelf */
 	struct ext_data_control_source_v1 *clip_source;
+	size_t shelf_budget; /* bytes; older items go past it */
 	struct item clip_item;
 	struct wl_data_source *drag_source;
 	struct item drag_item;
@@ -220,6 +227,7 @@ int shelf_poll_timeout(struct overlay *o);
 void shelf_dispatch(struct overlay *o, const struct pollfd *fds, size_t n);
 void shelf_finish(struct overlay *o);
 size_t shelf_view(struct overlay *o, size_t out[SHELF_MAX]);
+void shelf_budget_load(struct overlay *o);
 void shelf_clear_all(struct overlay *o);
 
 #endif

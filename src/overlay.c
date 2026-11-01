@@ -1309,6 +1309,7 @@ static void handle_event_line(struct overlay *o, const char *line) {
 	if (strcmp(line, "reloaded") == 0) {
 		slots_load(o);
 		config_errors_load(o);
+		shelf_budget_load(o);
 		render(o);
 		return;
 	}
@@ -1405,6 +1406,7 @@ int main(void) {
 	o.status.cpu = -1;
 	slots_load(&o);
 	config_errors_load(&o);
+	shelf_budget_load(&o);
 	o.xkb = xkb_context_new(XKB_CONTEXT_NO_FLAGS);
 	o.repeat_fd = timerfd_create(CLOCK_MONOTONIC, TFD_CLOEXEC | TFD_NONBLOCK);
 	o.clock_fd = timerfd_create(CLOCK_MONOTONIC, TFD_CLOEXEC | TFD_NONBLOCK);

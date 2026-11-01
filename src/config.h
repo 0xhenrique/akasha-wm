@@ -23,6 +23,9 @@ const int repeat_delay = 600;
 const bool default_fade = false;
 const int default_fade_ms = 120;
 
+/* the overlay's shelf: all its items together, in MiB (`shelf budget MB`) */
+const int default_shelf_budget_mb = 64;
+
 const struct keybinding keys[] = {
 	/* modifiers                keysym           function          argument */
 	{ MOD,                      XKB_KEY_Return,  spawn,            { .s = "xfce4-terminal" } },

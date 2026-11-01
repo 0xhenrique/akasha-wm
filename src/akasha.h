@@ -100,6 +100,7 @@ struct akasha_config {
 	int cursor_size;    /* 0: XCURSOR_SIZE or 24 */
 	enum { XWAYLAND_LAZY, XWAYLAND_EAGER, XWAYLAND_OFF } xwayland;
 	bool shelf_keep_on_lock; /* else locking empties the overlay's shelf */
+	int shelf_budget_mb; /* the overlay drops the oldest items past it */
 	bool fade;   /* buffer switches and the overlay fade in and out... */
 	int fade_ms; /* ...over this long */
 	struct output_config *outputs;
@@ -425,6 +426,7 @@ extern const char *const autostart[];
 extern const int border_width;
 extern const bool default_fade;
 extern const int default_fade_ms;
+extern const int default_shelf_budget_mb;
 extern const float border_color[4];
 extern const int repeat_rate;
 extern const int repeat_delay;

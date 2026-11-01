@@ -64,6 +64,7 @@ static void config_defaults(struct akasha_config *c) {
 	c->repeat_delay = repeat_delay;
 	c->fade = default_fade;
 	c->fade_ms = default_fade_ms;
+	c->shelf_budget_mb = default_shelf_budget_mb;
 	c->bindings = calloc(keys_len, sizeof(struct binding));
 	for (size_t i = 0; i < keys_len; i++) {
 		c->bindings[i] = (struct binding){ .keys = { { keys[i].mods, keys[i].keysym } },
@@ -660,7 +661,10 @@ static bool parse_line(struct akasha_server *server, struct akasha_config *c, ch
 		return true;
 	}
 	if (strcmp(cmd, "shelf") == 0) {
-		/* shelf keep-on-lock | clear-on-lock */
+		/* shelf keep-on-lock | clear-on-lock | budget MB */
+		if (strncmp(rest, "budget", 6) == 0 && (rest[6] == ' ' || rest[6] == '\t')) {
+			return parse_int(rest + 7 + strspn(rest + 7, " \t"), 1, 4096, &c->shelf_budget_mb);
+		}
 		if (strcmp(rest, "keep-on-lock") != 0 && strcmp(rest, "clear-on-lock") != 0) {
 			return false;
 		}
