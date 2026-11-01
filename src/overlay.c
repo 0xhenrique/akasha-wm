@@ -24,6 +24,7 @@ static const double color_fg[4] = { 0.90, 0.90, 0.92, 1.0 };
 static const double color_dim[4] = { 0.55, 0.55, 0.60, 1.0 };
 static const double color_sel[4] = { 0.22, 0.42, 0.80, 0.90 };
 static const double color_panel[4] = { 1.0, 1.0, 1.0, 0.04 };
+static const double color_error[4] = { 0.95, 0.40, 0.38, 1.0 };
 
 /* IPC */
 
@@ -442,6 +443,13 @@ void render(struct overlay *o) {
 	if (left[0] && w - 2 * margin - (tw ? tw + margin : 0) > 0) {
 		draw_text(cr, font_list, left, color_dim, margin, margin / 2,
 			w - 2 * margin - (tw ? tw + margin : 0), NULL, NULL);
+	}
+
+	/* the config's errors, at the bottom, until they're fixed */
+	if (o->config_error[0]) {
+		draw_text(cr, font_small, o->config_error, NULL, 0, 0, w - 2 * margin, NULL, &th);
+		draw_text(cr, font_small, o->config_error, color_error, margin,
+			h - margin / 2 - th / 2, w - 2 * margin, NULL, NULL);
 	}
 
 	if (o->renaming) {
@@ -1262,6 +1270,33 @@ static const struct wl_registry_listener registry_listener = {
 
 /* Event stream */
 
+/* The config's bad lines (akasha keeps them after each load), shown at the
+ * bottom: "Config: 2 bad lines, old settings kept: FIRST ERROR" */
+static void config_errors_load(struct overlay *o) {
+	char **lines = NULL;
+	size_t n = 0;
+	char old[sizeof(o->config_error)];
+	memcpy(old, o->config_error, sizeof(old));
+	o->config_error[0] = '\0';
+	if (ipc_request(o, "config-errors", &lines, &n)) {
+		bool rejected = n > 0 && strcmp(lines[0], "rejected") == 0;
+		size_t errors = n - (rejected ? 1 : 0);
+		if (errors > 0) {
+			snprintf(o->config_error, sizeof(o->config_error), "Config: %zu bad line%s%s: %s",
+				errors, errors == 1 ? "" : "s",
+				rejected ? ", old settings kept" : ", skipped", lines[rejected ? 1 : 0]);
+		}
+	}
+	for (size_t i = 0; i < n; i++) {
+		free(lines[i]);
+	}
+	free(lines);
+	/* for tests (akasha already logs the errors) */
+	if (getenv("AKASHA_STATUS_TRACE") && o->config_error[0] && strcmp(old, o->config_error) != 0) {
+		fprintf(stderr, "akasha-overlay: bottom: %s\n", o->config_error);
+	}
+}
+
 static void handle_event_line(struct overlay *o, const char *line) {
 	/* akasha checking we're alive: a hung overlay gets restarted */
 	if (strncmp(line, "ping\t", 5) == 0) {
@@ -1273,6 +1308,7 @@ static void handle_event_line(struct overlay *o, const char *line) {
 	/* the config changed: maybe the status slots too */
 	if (strcmp(line, "reloaded") == 0) {
 		slots_load(o);
+		config_errors_load(o);
 		render(o);
 		return;
 	}
@@ -1368,6 +1404,7 @@ int main(void) {
 	}
 	o.status.cpu = -1;
 	slots_load(&o);
+	config_errors_load(&o);
 	o.xkb = xkb_context_new(XKB_CONTEXT_NO_FLAGS);
 	o.repeat_fd = timerfd_create(CLOCK_MONOTONIC, TFD_CLOEXEC | TFD_NONBLOCK);
 	o.clock_fd = timerfd_create(CLOCK_MONOTONIC, TFD_CLOEXEC | TFD_NONBLOCK);

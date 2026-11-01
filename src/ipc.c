@@ -178,6 +178,19 @@ static void handle_command(struct ipc_client *client, char *line) {
 		reply_ok(client);
 		return;
 	}
+	if (strcmp(line, "config-errors") == 0) {
+		/* the config's bad lines; "rejected" first when a reload kept the old settings */
+		if (server->config_rejected) {
+			const char *f[] = { "rejected" };
+			client_send(client, f, 1);
+		}
+		for (size_t i = 0; i < server->n_config_errors; i++) {
+			const char *f[] = { server->config_errors[i] };
+			client_send(client, f, 1);
+		}
+		reply_ok(client);
+		return;
+	}
 	if (strcmp(line, "fades") == 0) {
 		fade_list(server, send_fields, client);
 		reply_ok(client);

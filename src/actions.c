@@ -350,7 +350,16 @@ const struct action *action_find(const char *name) {
 }
 
 void reload(struct akasha_server *server, const Arg *arg) {
-	config_load(server);
+	if (!config_load(server, true)) {
+		const char *f[] = { "reloaded" };
+		ipc_event(server, f, 1); /* the overlay shows the errors */
+		/* for akashactl; the log has every bad line already */
+		snprintf(server->action_error, sizeof(server->action_error),
+			"config not reloaded, %zu bad line%s (old settings kept): %s",
+			server->n_config_errors, server->n_config_errors == 1 ? "" : "s",
+			server->config_errors[0]);
+		return;
+	}
 	wlr_scene_rect_set_color(server->bg, server->config.bgcolor);
 	for (size_t i = 0; i < LENGTH(server->border); i++) {
 		wlr_scene_rect_set_color(server->border[i], server->config.border_color);
@@ -367,7 +376,7 @@ void reload(struct akasha_server *server, const Arg *arg) {
 	output_manager_update(server);
 	refocus(server);
 	const char *f[] = { "reloaded" };
-	ipc_event(server, f, 1); /* the overlay fetches its status slots again */
+	ipc_event(server, f, 1); /* the overlay fetches its status slots and errors again */
 	alog("configuration reloaded");
 }
 

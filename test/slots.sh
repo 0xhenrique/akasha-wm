@@ -2,7 +2,7 @@
 # running all the time in the overlay, timeouts, reload.
 keys key:Shift_L
 sleep 0.3
-expect_eq "$(grep -c "cannot parse" "$COMPOSITOR_LOG")" 3 "status lines rejected"
+expect_eq "$(grep -c "^akasha: .*cannot parse" "$COMPOSITOR_LOG")" 3 "status lines rejected"
 ctl status-slots > "$TEST_TMP/slots" || fail "status-slots"
 expect_eq "$(sed -n 1p "$TEST_TMP/slots")" "$(printf 'left\tcpu\t')" "first slot"
 expect_eq "$(sed -n 2p "$TEST_TMP/slots" | cut -f1-3)" "$(printf 'left\texec\t300')" "exec slot"

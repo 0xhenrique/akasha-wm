@@ -97,6 +97,7 @@ akasha_exe = executable(
 		'src/actions.c',
 		'src/config.c',
 		'src/config-file.c',
+		'src/config-watch.c',
 		'src/constraint.c',
 		'src/input.c',
 		'src/ipc.c',

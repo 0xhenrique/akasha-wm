@@ -173,7 +173,7 @@ int main(int argc, char *argv[]) {
 	 * not kill the whole session. Children get the default back. */
 	signal(SIGPIPE, SIG_IGN);
 	wlr_log_init(log_level, NULL);
-	config_load(&server);
+	config_load(&server, false);
 
 	server.wl_display = wl_display_create();
 	struct wl_event_loop *loop = wl_display_get_event_loop(server.wl_display);
@@ -265,6 +265,7 @@ int main(int argc, char *argv[]) {
 	snprintf(pid, sizeof(pid), "%d", (int)getpid());
 	setenv("AKASHA_PID", pid, true);
 	ipc_init(&server, socket);
+	config_watch_init(&server);
 #ifdef XWAYLAND
 	xwayland_init(&server);
 #endif
@@ -301,6 +302,7 @@ int main(int argc, char *argv[]) {
 			"WAYLAND_DISPLAY DISPLAY AKASHA_SOCKET" };
 		spawn(&server, &env);
 	}
+	config_watch_finish(&server);
 	ipc_finish(&server);
 	wl_display_destroy_clients(server.wl_display);
 #ifdef XWAYLAND

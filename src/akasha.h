@@ -254,6 +254,14 @@ struct akasha_server {
 	struct binding *bind_repeat, *bind_ran;
 	uint32_t bind_repeat_keycode;
 	char action_error[256]; /* set by action_fail, for the IPC reply */
+	/* the config's bad lines ("path:line: cannot parse: ..."), for the
+	 * overlay; rejected: a reload refused because of them */
+	char **config_errors;
+	size_t n_config_errors;
+	bool config_rejected;
+	uint64_t config_hash; /* of the file last read, 0 if none */
+	int config_inotify, config_wd, config_parent_wd;
+	struct wl_event_source *config_inotify_source, *config_debounce;
 	struct wl_event_source *bind_repeat_timer;
 	uint32_t overlay_ping_token;
 	time_t overlay_ping_sent; /* 0: no ping waiting for its pong */
@@ -616,7 +624,12 @@ const char *output_headless_add(struct akasha_server *server, const char *name);
 const char *output_headless_remove(struct akasha_server *server, const char *name);
 
 /* config-file.c */
-void config_load(struct akasha_server *server);
+bool config_load(struct akasha_server *server, bool keep_on_error);
+uint64_t config_file_hash(void);
+bool config_dir(char *path, size_t size);
+/* config-watch.c: hot reload */
+void config_watch_init(struct akasha_server *server);
+void config_watch_finish(struct akasha_server *server);
 bool config_unbind(struct akasha_server *server, const char *keys);
 void config_finish(struct akasha_server *server);
 const struct output_config *config_output(struct akasha_server *server, const char *name);

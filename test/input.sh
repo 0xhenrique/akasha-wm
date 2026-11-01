@@ -10,6 +10,7 @@ done
 # Pointers still work, and reload re-applies the settings without trouble.
 window -a target
 expect_state target current
+sed -i 5,8d "$XDG_CONFIG_HOME/akasha/config" # a config with errors wouldn't reload
 ctl reload || fail "reload"
 expect_in_file "$COMPOSITOR_LOG" "configuration reloaded"
 pointer_start

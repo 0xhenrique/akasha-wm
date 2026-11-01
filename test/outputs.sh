@@ -17,6 +17,8 @@ expect_eq "$(ctl list | grep -c current)" 0 "focus moved to the other output's e
 expect_eq "$(akasha-test-outputs enable HEADLESS-3 0 720)" succeeded "enable through output management"
 akasha-test-outputs list | grep -q "^HEADLESS-3 enabled=1 pos=0,720" || fail "HEADLESS-3 not enabled"
 
+# without its bad line: a reload with errors would change nothing
+sed -i "/this line is bogus/d" "$XDG_CONFIG_HOME/akasha/config"
 ctl reload
 expect_in_file "$COMPOSITOR_LOG" "configuration reloaded"
 

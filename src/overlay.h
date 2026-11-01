@@ -183,6 +183,8 @@ struct overlay {
 	struct rect shelf_rects[SHELF_MAX];
 	size_t n_shelf_rects;
 
+	char config_error[600]; /* the config's bad lines, shown at the bottom */
+
 	bool running;
 };
 

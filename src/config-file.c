@@ -725,10 +725,30 @@ static void strip_comment(char *line) {
 	}
 }
 
-void config_load(struct akasha_server *server) {
-	/* the bindings are about to be freed */
-	bind_repeat_stop(server);
-	server->bind_ran = NULL;
+static void config_errors_clear(struct akasha_server *server) {
+	for (size_t i = 0; i < server->n_config_errors; i++) {
+		free(server->config_errors[i]);
+	}
+	free(server->config_errors);
+	server->config_errors = NULL;
+	server->n_config_errors = 0;
+}
+
+/* FNV-1a of the file, 0 when there's none: hot reload skips a file that
+ * didn't change (an editor's backup, or akashactl reload got there first) */
+static uint64_t hash_add(uint64_t h, const char *s, size_t len) {
+	for (size_t i = 0; i < len; i++) {
+		h = (h ^ (unsigned char)s[i]) * 1099511628211ULL;
+	}
+	return h;
+}
+
+/*
+ * Reads the config. At startup bad lines are skipped and the rest applies
+ * (akasha has to start); on a reload (keep_on_error) a config with any bad
+ * line changes nothing. Either way the errors are kept for the overlay.
+ */
+bool config_load(struct akasha_server *server, bool keep_on_error) {
 	struct akasha_config c = { 0 };
 	config_defaults(&c);
 	for (size_t i = 0; default_binds[i]; i++) {
@@ -745,13 +765,19 @@ void config_load(struct akasha_server *server) {
 		}
 		free(line);
 	}
+	char **errors = NULL;
+	size_t n_errors = 0;
+	uint64_t hash = 0;
 	char path[4096];
 	FILE *f = config_open(path, sizeof(path));
 	if (f) {
+		hash = 14695981039346656037ULL;
 		char *line = NULL;
 		size_t cap = 0;
+		ssize_t len;
 		int lineno = 0;
-		while (getline(&line, &cap, f) > 0) {
+		while ((len = getline(&line, &cap, f)) > 0) {
+			hash = hash_add(hash, line, len);
 			lineno++;
 			line[strcspn(line, "\n")] = '\0';
 			char *p = line + strspn(line, " \t");
@@ -761,22 +787,73 @@ void config_load(struct akasha_server *server) {
 			char *copy = strdup(p);
 			strip_comment(p);
 			if (!parse_line(server, &c, p)) {
-				alog("%s:%d: cannot parse: %s", path, lineno, copy);
+				char *msg = NULL;
+				if (asprintf(&msg, "%s:%d: cannot parse: %s", path, lineno, copy) >= 0) {
+					alog("%s", msg);
+					errors = realloc(errors, (n_errors + 1) * sizeof(*errors));
+					errors[n_errors++] = msg;
+				}
 			}
 			free(copy);
 		}
 		free(line);
 		fclose(f);
 	}
+	config_errors_clear(server);
+	server->config_errors = errors;
+	server->n_config_errors = n_errors;
+	server->config_hash = hash;
+	server->config_rejected = keep_on_error && n_errors > 0;
+	if (server->config_rejected) {
+		alog("config has errors: old settings kept");
+		config_clear(&c);
+		return false;
+	}
+	/* the bindings are about to be freed */
+	bind_repeat_stop(server);
+	server->bind_ran = NULL;
 	config_clear(&server->config);
 	server->config = c;
 	if (!server->modkey_forced) {
 		server->modkey = c.modkey;
 	}
+	return true;
+}
+
+uint64_t config_file_hash(void) {
+	char path[4096];
+	FILE *f = config_open(path, sizeof(path));
+	if (!f) {
+		return 0;
+	}
+	uint64_t hash = 14695981039346656037ULL;
+	char buf[4096];
+	size_t n;
+	while ((n = fread(buf, 1, sizeof(buf), f)) > 0) {
+		hash = hash_add(hash, buf, n);
+	}
+	fclose(f);
+	return hash;
+}
+
+/* the config directory, to watch */
+bool config_dir(char *path, size_t size) {
+	const char *xdg = getenv("XDG_CONFIG_HOME");
+	const char *home = getenv("HOME");
+	int n;
+	if (xdg && *xdg) {
+		n = snprintf(path, size, "%s/akasha", xdg);
+	} else if (home) {
+		n = snprintf(path, size, "%s/.config/akasha", home);
+	} else {
+		return false;
+	}
+	return n > 0 && (size_t)n < size;
 }
 
 void config_finish(struct akasha_server *server) {
 	config_clear(&server->config);
+	config_errors_clear(server);
 }
 
 const struct output_config *config_output(struct akasha_server *server, const char *name) {
