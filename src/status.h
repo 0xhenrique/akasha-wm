@@ -28,5 +28,6 @@ bool status_builtin(struct status *s, const char *root, const char *name, const 
 /* The default line (cpu ram gpu disk / bat), after a tick */
 void status_format(struct status *s, const char *root, char *buf, size_t size);
 void status_finish(struct status *s);
+void status_release(struct status *s);
 
 #endif

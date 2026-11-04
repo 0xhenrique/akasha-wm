@@ -245,3 +245,10 @@ void status_finish(struct status *s) {
 		s->nvml = NULL;
 	}
 }
+
+/* NVML (and the libcuda it loads) is ~15 MB: let it go while nobody looks.
+ * The next gpu reading loads it again. */
+void status_release(struct status *s) {
+	status_finish(s);
+	s->nvml_tried = false;
+}

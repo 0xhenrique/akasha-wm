@@ -642,6 +642,8 @@ static const struct wl_surface_listener surface_listener = {
 	.preferred_buffer_transform = handle_preferred_transform,
 };
 
+#define STATUS_RELEASE_SECS 60
+
 static void clock_arm(struct overlay *o, bool on) {
 	struct itimerspec spec = { 0 };
 	if (on) {
@@ -651,6 +653,9 @@ static void clock_arm(struct overlay *o, bool on) {
 		slots_refresh(o);
 		spec.it_value.tv_nsec = 250 * 1000000L;
 		spec.it_interval.tv_sec = 2;
+	} else {
+		/* hidden a while: one last tick lets NVML go (status_release) */
+		spec.it_value.tv_sec = STATUS_RELEASE_SECS;
 	}
 	timerfd_settime(o->clock_fd, 0, &spec, NULL);
 }
@@ -1460,8 +1465,12 @@ int main(void) {
 		}
 		if (fds[3].revents & POLLIN &&
 				read(o.clock_fd, &count, sizeof(count)) == sizeof(count)) {
-			slots_refresh(&o);
-			render(&o);
+			if (o.visible) {
+				slots_refresh(&o);
+				render(&o);
+			} else {
+				status_release(&o.status);
+			}
 		}
 		shelf_dispatch(&o, fds + 4, n_transfers);
 		slots_dispatch(&o, fds + 4 + n_transfers, n_slots);
