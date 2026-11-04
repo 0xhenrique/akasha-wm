@@ -78,9 +78,37 @@ static bool driver_is_nvidia(const char *render_node, bool *found) {
 	return strcmp(name ? name + 1 : target, "nvidia") == 0;
 }
 
+/* The vendor's json in one directory, set as the only vendor */
+static bool egl_vendor_pick(const char *dir, const char *want) {
+	DIR *d = opendir(dir);
+	if (!d) {
+		return false;
+	}
+	struct dirent *e;
+	while ((e = readdir(d))) {
+		size_t len = strlen(e->d_name);
+		if (strstr(e->d_name, want) && len > 5 &&
+				strcmp(e->d_name + len - 5, ".json") == 0) {
+			char path[4096];
+			snprintf(path, sizeof(path), "%s/%s", dir, e->d_name);
+			closedir(d);
+			setenv("__EGL_VENDOR_LIBRARY_FILENAMES", path, true);
+			return true;
+		}
+	}
+	closedir(d);
+	return false;
+}
+
+/*
+ * With only NVIDIA (or only Mesa) GPUs, glvnd would still load every EGL
+ * vendor it finds: Mesa's on an NVIDIA machine pulls in libgallium and
+ * libLLVM, ~120 MB of RSS for nothing. Only the matching vendor is loaded.
+ * __EGL_VENDOR_LIBRARY_DIRS (Guix sets it to its profiles) is where to
+ * look; a FILENAMES set by the user wins.
+ */
 static bool egl_vendor_restrict(void) {
-	if (!restrict_egl_vendor || getenv("__EGL_VENDOR_LIBRARY_FILENAMES") ||
-			getenv("__EGL_VENDOR_LIBRARY_DIRS")) {
+	if (!restrict_egl_vendor || getenv("__EGL_VENDOR_LIBRARY_FILENAMES")) {
 		return false;
 	}
 	DIR *drm = opendir("/sys/class/drm");
@@ -103,24 +131,23 @@ static bool egl_vendor_restrict(void) {
 	}
 	const char *want = nvidia ? "nvidia" : "mesa";
 
+	const char *env = getenv("__EGL_VENDOR_LIBRARY_DIRS");
+	if (env && *env) {
+		/* glvnd's own search path: only there */
+		char *dirs = strdup(env), *save = NULL;
+		bool picked = false;
+		for (char *dir = strtok_r(dirs, ":", &save); dir && !picked;
+				dir = strtok_r(NULL, ":", &save)) {
+			picked = egl_vendor_pick(dir, want);
+		}
+		free(dirs);
+		return picked;
+	}
 	static const char *dirs[] = { "/etc/glvnd/egl_vendor.d", "/usr/share/glvnd/egl_vendor.d" };
 	for (size_t i = 0; i < LENGTH(dirs); i++) {
-		DIR *d = opendir(dirs[i]);
-		if (!d) {
-			continue;
+		if (egl_vendor_pick(dirs[i], want)) {
+			return true;
 		}
-		while ((e = readdir(d))) {
-			size_t len = strlen(e->d_name);
-			if (strstr(e->d_name, want) && len > 5 &&
-					strcmp(e->d_name + len - 5, ".json") == 0) {
-				char path[512];
-				snprintf(path, sizeof(path), "%s/%s", dirs[i], e->d_name);
-				closedir(d);
-				setenv("__EGL_VENDOR_LIBRARY_FILENAMES", path, true);
-				return true;
-			}
-		}
-		closedir(d);
 	}
 	return false;
 }
