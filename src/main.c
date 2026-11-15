@@ -265,6 +265,7 @@ int main(int argc, char *argv[]) {
 	wl_list_init(&server.dialogs);
 	wl_list_init(&server.fades);
 	wl_list_init(&server.kills);
+	wallpaper_init(&server);
 	xdg_init(&server);
 	layer_init(&server);
 	input_init(&server);
@@ -304,6 +305,7 @@ int main(int argc, char *argv[]) {
 		spawn(&server, &env);
 	}
 	overlay_start(&server);
+	wallpaper_apply(&server);
 	for (size_t i = 0; i < server.config.n_autostart; i++) {
 		Arg arg = { .s = server.config.autostart[i] };
 		spawn(&server, &arg);
@@ -322,6 +324,7 @@ int main(int argc, char *argv[]) {
 	server.shutting_down = true;
 	fade_finish(&server);
 	overlay_stop(&server);
+	wallpaper_finish(&server);
 	kills_finish(&server);
 
 	if (server.session) {

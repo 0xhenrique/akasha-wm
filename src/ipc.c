@@ -191,6 +191,16 @@ static void handle_command(struct ipc_client *client, char *line) {
 		reply_ok(client);
 		return;
 	}
+	if (strcmp(line, "wallpaper") == 0) {
+		/* image or none, mode, pid of swaybg (0: not running) */
+		char pid[16];
+		snprintf(pid, sizeof(pid), "%d", (int)wallpaper_pid(server));
+		const struct akasha_config *c = &server->config;
+		const char *f[] = { c->wallpaper ? c->wallpaper : "none", c->wallpaper_mode, pid };
+		client_send(client, f, 3);
+		reply_ok(client);
+		return;
+	}
 	if (strcmp(line, "shelf-budget") == 0) {
 		char mb[16];
 		snprintf(mb, sizeof(mb), "%d", server->config.shelf_budget_mb);

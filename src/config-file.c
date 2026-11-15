@@ -6,6 +6,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
+#include <unistd.h>
 #include <wlr/util/log.h>
 #include "akasha.h"
 
@@ -52,6 +53,7 @@ static void config_clear(struct akasha_config *c) {
 	free(c->xkb_options);
 	free(c->xkb_model);
 	free(c->cursor_theme);
+	free(c->wallpaper);
 	memset(c, 0, sizeof(*c));
 }
 
@@ -65,6 +67,7 @@ static void config_defaults(struct akasha_config *c) {
 	c->fade = default_fade;
 	c->fade_ms = default_fade_ms;
 	c->shelf_budget_mb = default_shelf_budget_mb;
+	c->wallpaper_mode = "fill";
 	c->bindings = calloc(keys_len, sizeof(struct binding));
 	for (size_t i = 0; i < keys_len; i++) {
 		c->bindings[i] = (struct binding){ .keys = { { keys[i].mods, keys[i].keysym } },
@@ -525,6 +528,78 @@ static bool parse_status(struct akasha_config *c, char *rest, bool user) {
 	return true;
 }
 
+/* Why the line parse_line just refused is wrong, when "cannot parse" isn't
+ * enough; NULL otherwise */
+static char parse_why_buf[512];
+static const char *parse_why;
+
+static bool on_path(const char *cmd) {
+	const char *path = getenv("PATH");
+	while (path && *path) {
+		size_t len = strcspn(path, ":");
+		char full[4096];
+		if (len > 0 && snprintf(full, sizeof(full), "%.*s/%s", (int)len, path, cmd) <
+				(int)sizeof(full) && access(full, X_OK) == 0) {
+			return true;
+		}
+		path += len + (path[len] == ':');
+	}
+	return false;
+}
+
+/* wallpaper PATH [MODE] | none: MODE as desktops name it, swaybg's in the end */
+static bool parse_wallpaper(struct akasha_config *c, char *rest) {
+	static const char *const modes[][2] = {
+		{ "fill", "fill" }, { "cover", "fill" }, { "zoom", "fill" },
+		{ "fit", "fit" }, { "contain", "fit" },
+		{ "stretch", "stretch" }, { "center", "center" }, { "tile", "tile" },
+	};
+	if (strcmp(rest, "none") == 0) {
+		free(c->wallpaper);
+		c->wallpaper = NULL;
+		return true;
+	}
+	const char *mode = "fill";
+	char *last = rest + strlen(rest);
+	while (last > rest && !isspace((unsigned char)last[-1])) {
+		last--;
+	}
+	for (size_t i = 0; last > rest && i < LENGTH(modes); i++) {
+		if (strcmp(last, modes[i][0]) == 0) {
+			mode = modes[i][1];
+			while (last > rest && isspace((unsigned char)last[-1])) {
+				last--;
+			}
+			*last = '\0';
+			break;
+		}
+	}
+	/* the path may have spaces: everything before the mode */
+	char path[4096];
+	const char *home = getenv("HOME");
+	if (strncmp(rest, "~/", 2) == 0 && home) {
+		snprintf(path, sizeof(path), "%s%s", home, rest + 1);
+	} else if (rest[0] == '/') {
+		snprintf(path, sizeof(path), "%s", rest);
+	} else {
+		parse_why = "the image needs a full path";
+		return false;
+	}
+	if (access(path, R_OK) != 0) {
+		parse_why = strerror(errno);
+		return false;
+	}
+	if (!on_path(wallpaper_command)) {
+		snprintf(parse_why_buf, sizeof(parse_why_buf), "%s isn't installed", wallpaper_command);
+		parse_why = parse_why_buf;
+		return false;
+	}
+	free(c->wallpaper);
+	c->wallpaper = strdup(path);
+	c->wallpaper_mode = mode;
+	return true;
+}
+
 static bool parse_line(struct akasha_server *server, struct akasha_config *c, char *line) {
 	char *cmd = line + strspn(line, " \t");
 	char *rest = cmd + strcspn(cmd, " \t");
@@ -686,6 +761,9 @@ static bool parse_line(struct akasha_server *server, struct akasha_config *c, ch
 		c->repeat_delay = ms;
 		return true;
 	}
+	if (strcmp(cmd, "wallpaper") == 0) {
+		return parse_wallpaper(c, rest);
+	}
 	if (strcmp(cmd, "rule") == 0) {
 		return parse_rule(c, rest);
 	}
@@ -790,9 +868,12 @@ bool config_load(struct akasha_server *server, bool keep_on_error) {
 			}
 			char *copy = strdup(p);
 			strip_comment(p);
+			parse_why = NULL;
 			if (!parse_line(server, &c, p)) {
 				char *msg = NULL;
-				if (asprintf(&msg, "%s:%d: cannot parse: %s", path, lineno, copy) >= 0) {
+				if (asprintf(&msg, "%s:%d: cannot parse: %s%s%s%s", path, lineno, copy,
+						parse_why ? " (" : "", parse_why ? parse_why : "",
+						parse_why ? ")" : "") >= 0) {
 					alog("%s", msg);
 					errors = realloc(errors, (n_errors + 1) * sizeof(*errors));
 					errors[n_errors++] = msg;

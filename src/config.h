@@ -23,6 +23,9 @@ const int repeat_delay = 600;
 const bool default_fade = false;
 const int default_fade_ms = 120;
 
+/* draws the `wallpaper` config line (swaybg -i PATH -m MODE -c BACKGROUND) */
+const char *const wallpaper_command = "swaybg";
+
 /* the overlay's shelf: all its items together, in MiB (`shelf budget MB`) */
 const int default_shelf_budget_mb = 64;
 

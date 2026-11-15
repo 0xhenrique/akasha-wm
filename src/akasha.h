@@ -101,6 +101,8 @@ struct akasha_config {
 	enum { XWAYLAND_LAZY, XWAYLAND_EAGER, XWAYLAND_OFF } xwayland;
 	bool shelf_keep_on_lock; /* else locking empties the overlay's shelf */
 	int shelf_budget_mb; /* the overlay drops the oldest items past it */
+	char *wallpaper;            /* image for swaybg, NULL: none */
+	const char *wallpaper_mode; /* swaybg -m: fill, fit, stretch, center, tile */
 	bool fade;   /* buffer switches and the overlay fade in and out... */
 	int fade_ms; /* ...over this long */
 	struct output_config *outputs;
@@ -242,6 +244,8 @@ struct akasha_server {
 	struct layout *registers[128]; /* layout-save/layout-load, by a printable ASCII key */
 	int register_pending; /* 1 save, 2 load: the next key names the register */
 
+	struct wl_list wallpapers;           /* wallpaper.c: swaybg, and any still exiting */
+	struct wallpaper_proc *wallpaper;     /* the one for the current config */
 	pid_t overlay_pid;
 	char overlay_path[4096];
 	struct wl_event_source *overlay_source;
@@ -423,6 +427,7 @@ extern const float bgcolor[4];
 extern const char *const overlay;
 extern const bool restrict_egl_vendor;
 extern const char *const autostart[];
+extern const char *const wallpaper_command;
 extern const int border_width;
 extern const bool default_fade;
 extern const int default_fade_ms;
@@ -449,6 +454,12 @@ void child_reset_signals(void);
 void overlay_start(struct akasha_server *server);
 void overlay_stop(struct akasha_server *server);
 void overlay_pong(struct akasha_server *server, const char *token);
+
+/* wallpaper.c */
+void wallpaper_init(struct akasha_server *server);
+void wallpaper_apply(struct akasha_server *server);
+pid_t wallpaper_pid(struct akasha_server *server);
+void wallpaper_finish(struct akasha_server *server);
 
 /* actions.c */
 void spawn(struct akasha_server *server, const Arg *arg);

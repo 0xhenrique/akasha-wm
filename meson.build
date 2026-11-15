@@ -110,6 +110,7 @@ akasha_exe = executable(
 		'src/sandbox.c',
 		'src/toplevels.c',
 		'src/supervise.c',
+		'src/wallpaper.c',
 		'src/view.c',
 		'src/xdg.c',
 	] + xwayland_src + [layer_shell_server_h, output_power_server_h],
