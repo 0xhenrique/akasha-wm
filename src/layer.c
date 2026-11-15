@@ -21,6 +21,69 @@ struct akasha_layer {
 
 static void popups_follow(struct akasha_layer *l);
 
+/* the overlay fades in and out (`fade on`); other layer surfaces don't */
+static bool is_overlay(struct akasha_layer *l) {
+	const char *ns = l->layer_surface->namespace;
+	return ns && strcmp(ns, "akasha-overlay") == 0;
+}
+
+/* The output the overlay is open on, when it shows the wallpaper there */
+static struct wlr_output *backdrop_output(struct akasha_server *server) {
+	if (!server->config.wallpaper_behind_overlay) {
+		return NULL;
+	}
+	struct akasha_layer *l;
+	wl_list_for_each(l, &server->layers, link) {
+		if (l->mapped && is_overlay(l)) {
+			return l->layer_surface->output;
+		}
+	}
+	return NULL;
+}
+
+/*
+ * `wallpaper behind-overlay on`: while the overlay is open, that output's
+ * background-layer surfaces (swaybg, or any wallpaper client) and a rect of
+ * the background colour are raised just below it, over buffers and bars.
+ * Only moved in the scene: buffers stay as they are (not hidden, not
+ * suspended), so they're back the moment the overlay goes.
+ */
+static void backdrop_update(struct akasha_server *server) {
+	struct wlr_output *on = backdrop_output(server);
+	struct akasha_layer *l;
+	wl_list_for_each(l, &server->layers, link) {
+		if (l->layer != ZWLR_LAYER_SHELL_V1_LAYER_BACKGROUND) {
+			continue;
+		}
+		struct wlr_scene_tree *want = on && l->layer_surface->output == on ?
+			server->layer_backdrop : server->layer_background;
+		if (l->scene->tree->node.parent != want) {
+			wlr_scene_node_reparent(&l->scene->tree->node, want);
+		}
+	}
+	struct akasha_output *output;
+	wl_list_for_each(output, &server->outputs, link) {
+		if (output->wlr_output == on) {
+			struct wlr_box box = output_box(output);
+			wlr_scene_node_set_position(&server->backdrop->node, box.x, box.y);
+			wlr_scene_rect_set_size(server->backdrop, box.width, box.height);
+			wlr_scene_rect_set_color(server->backdrop, server->config.bgcolor);
+		}
+	}
+	wlr_scene_node_set_enabled(&server->backdrop->node, on != NULL);
+}
+
+/* For `akashactl wallpaper`: where the backdrop is up and how many surfaces it raised */
+const char *layers_backdrop(struct akasha_server *server, int *raised) {
+	struct wlr_output *on = backdrop_output(server);
+	*raised = 0;
+	struct akasha_layer *l;
+	wl_list_for_each(l, &server->layers, link) {
+		*raised += l->scene->tree->node.parent == server->layer_backdrop;
+	}
+	return on ? on->name : NULL;
+}
+
 static struct wlr_scene_tree *layer_tree(struct akasha_server *server,
 		enum zwlr_layer_shell_v1_layer layer) {
 	switch (layer) {
@@ -72,6 +135,7 @@ void layers_arrange(struct akasha_server *server) {
 			changed = true;
 		}
 	}
+	backdrop_update(server);
 	if (changed) {
 		arrange(server);
 	}
@@ -113,12 +177,6 @@ static void layer_drop_focus(struct akasha_layer *l) {
 	}
 	wlr_seat_keyboard_notify_clear_focus(server->seat);
 	refocus(server);
-}
-
-/* the overlay fades in and out (`fade on`); other layer surfaces don't */
-static bool is_overlay(struct akasha_layer *l) {
-	const char *ns = l->layer_surface->namespace;
-	return ns && strcmp(ns, "akasha-overlay") == 0;
 }
 
 static void handle_map(struct wl_listener *listener, void *data) {

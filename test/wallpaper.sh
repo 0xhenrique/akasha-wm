@@ -1,7 +1,7 @@
 # The wallpaper line: akasha runs swaybg with it, again when it changes,
 # never for a line it can't use (the old settings stay).
 cfg="$XDG_CONFIG_HOME/akasha/config"
-wp() { ctl wallpaper; }
+wp() { ctl wallpaper | cut -f1-3; }
 expect_eq "$(wp)" "$(printf 'none\tfill\t0')" "no wallpaper by default"
 
 cat > "$TEST_TMP/bin/swaybg" <<'END'

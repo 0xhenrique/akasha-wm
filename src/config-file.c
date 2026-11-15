@@ -68,6 +68,7 @@ static void config_defaults(struct akasha_config *c) {
 	c->fade_ms = default_fade_ms;
 	c->shelf_budget_mb = default_shelf_budget_mb;
 	c->wallpaper_mode = "fill";
+	c->wallpaper_behind_overlay = default_wallpaper_behind_overlay;
 	c->bindings = calloc(keys_len, sizeof(struct binding));
 	for (size_t i = 0; i < keys_len; i++) {
 		c->bindings[i] = (struct binding){ .keys = { { keys[i].mods, keys[i].keysym } },
@@ -547,13 +548,22 @@ static bool on_path(const char *cmd) {
 	return false;
 }
 
-/* wallpaper PATH [MODE] | none: MODE as desktops name it, swaybg's in the end */
+/* wallpaper PATH [MODE] | none | behind-overlay on|off: MODE as desktops name
+ * it, swaybg's in the end */
 static bool parse_wallpaper(struct akasha_config *c, char *rest) {
 	static const char *const modes[][2] = {
 		{ "fill", "fill" }, { "cover", "fill" }, { "zoom", "fill" },
 		{ "fit", "fit" }, { "contain", "fit" },
 		{ "stretch", "stretch" }, { "center", "center" }, { "tile", "tile" },
 	};
+	if (strncmp(rest, "behind-overlay", 14) == 0 && isspace((unsigned char)rest[14])) {
+		int on;
+		if (!parse_bool(rest + 15 + strspn(rest + 15, " \t"), &on)) {
+			return false;
+		}
+		c->wallpaper_behind_overlay = on;
+		return true;
+	}
 	if (strcmp(rest, "none") == 0) {
 		free(c->wallpaper);
 		c->wallpaper = NULL;

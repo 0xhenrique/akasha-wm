@@ -367,6 +367,7 @@ void reload(struct akasha_server *server, const Arg *arg) {
 	input_apply_config(server);
 	cursor_theme_apply(server);
 	wallpaper_apply(server);
+	layers_arrange(server); /* wallpaper behind-overlay may have changed */
 	if (!server->config.fade) {
 		fade_stop(server);
 	}

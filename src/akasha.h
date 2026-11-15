@@ -103,6 +103,7 @@ struct akasha_config {
 	int shelf_budget_mb; /* the overlay drops the oldest items past it */
 	char *wallpaper;            /* image for swaybg, NULL: none */
 	const char *wallpaper_mode; /* swaybg -m: fill, fit, stretch, center, tile */
+	bool wallpaper_behind_overlay; /* the overlay shows it instead of the buffers */
 	bool fade;   /* buffer switches and the overlay fade in and out... */
 	int fade_ms; /* ...over this long */
 	struct output_config *outputs;
@@ -143,6 +144,8 @@ struct akasha_server {
 	struct wlr_scene_tree *layer_popups; /* menus of background/bottom layer surfaces */
 	struct wlr_scene_tree *layer_fullscreen; /* above bars, below the overlay */
 	struct wlr_scene_tree *layer_unmanaged;
+	struct wlr_scene_tree *layer_backdrop; /* the wallpaper, raised while the overlay is open */
+	struct wlr_scene_rect *backdrop;
 	struct wlr_scene_tree *layer_overlay;
 	struct wlr_scene_tree *layer_drag;
 	struct wlr_scene_rect *bg;
@@ -428,6 +431,7 @@ extern const char *const overlay;
 extern const bool restrict_egl_vendor;
 extern const char *const autostart[];
 extern const char *const wallpaper_command;
+extern const bool default_wallpaper_behind_overlay;
 extern const int border_width;
 extern const bool default_fade;
 extern const int default_fade_ms;
@@ -586,6 +590,7 @@ void cursor_theme_apply(struct akasha_server *server);
 void layer_init(struct akasha_server *server);
 void layer_finish(struct akasha_server *server);
 void layers_arrange(struct akasha_server *server);
+const char *layers_backdrop(struct akasha_server *server, int *raised);
 void layers_output_gone(struct akasha_server *server, struct wlr_output *wo);
 /* fade.c */
 void fade_switch(struct akasha_server *server, struct akasha_view *from,

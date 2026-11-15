@@ -178,6 +178,7 @@ struct overlay {
 	int column; /* 0 buffers, 1 shelf */
 	struct ext_data_control_source_v1 *clip_source;
 	size_t shelf_budget; /* bytes; older items go past it */
+	bool over_wallpaper; /* `wallpaper behind-overlay on`: drawn over the wallpaper */
 	struct item clip_item;
 	struct wl_data_source *drag_source;
 	struct item drag_item;

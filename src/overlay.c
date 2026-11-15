@@ -20,6 +20,8 @@ static const char *font_prompt = "Sans 28";
 static const char *font_list = "Sans 16";
 static const char *font_small = "Sans 11";
 static const double color_bg[4] = { 0.05, 0.05, 0.07, 0.94 };
+/* over the wallpaper, which is there to be seen */
+static const double color_bg_wallpaper[4] = { 0.05, 0.05, 0.07, 0.65 };
 static const double color_fg[4] = { 0.90, 0.90, 0.92, 1.0 };
 static const double color_dim[4] = { 0.55, 0.55, 0.60, 1.0 };
 static const double color_sel[4] = { 0.22, 0.42, 0.80, 0.90 };
@@ -412,7 +414,7 @@ void render(struct overlay *o) {
 	cairo_t *cr = cairo_create(b->cairo);
 	cairo_scale(cr, scale, scale);
 	cairo_set_operator(cr, CAIRO_OPERATOR_SOURCE);
-	set_color(cr, color_bg);
+	set_color(cr, o->over_wallpaper ? color_bg_wallpaper : color_bg);
 	cairo_paint(cr);
 	cairo_set_operator(cr, CAIRO_OPERATOR_OVER);
 
@@ -1281,6 +1283,26 @@ static const struct wl_registry_listener registry_listener = {
 
 /* Event stream */
 
+/* `wallpaper behind-overlay on`: akasha raises the wallpaper under the overlay */
+static void wallpaper_load(struct overlay *o) {
+	char **lines = NULL;
+	size_t n = 0;
+	o->over_wallpaper = false;
+	if (ipc_request(o, "wallpaper", &lines, &n) && n == 1) {
+		/* image, mode, pid, behind-overlay, ... */
+		char *field = lines[0];
+		for (int i = 0; i < 3 && field; i++) {
+			field = strchr(field, '\t');
+			field = field ? field + 1 : NULL;
+		}
+		o->over_wallpaper = field && strncmp(field, "on\t", 3) == 0;
+	}
+	for (size_t i = 0; i < n; i++) {
+		free(lines[i]);
+	}
+	free(lines);
+}
+
 /* The config's bad lines (akasha keeps them after each load), shown at the
  * bottom: "Config: 2 bad lines, old settings kept: FIRST ERROR" */
 static void config_errors_load(struct overlay *o) {
@@ -1321,6 +1343,7 @@ static void handle_event_line(struct overlay *o, const char *line) {
 		slots_load(o);
 		config_errors_load(o);
 		shelf_budget_load(o);
+		wallpaper_load(o);
 		render(o);
 		return;
 	}
@@ -1420,6 +1443,7 @@ int main(void) {
 	slots_load(&o);
 	config_errors_load(&o);
 	shelf_budget_load(&o);
+	wallpaper_load(&o);
 	o.xkb = xkb_context_new(XKB_CONTEXT_NO_FLAGS);
 	o.repeat_fd = timerfd_create(CLOCK_MONOTONIC, TFD_CLOEXEC | TFD_NONBLOCK);
 	o.clock_fd = timerfd_create(CLOCK_MONOTONIC, TFD_CLOEXEC | TFD_NONBLOCK);

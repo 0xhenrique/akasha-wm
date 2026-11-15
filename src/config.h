@@ -25,6 +25,9 @@ const int default_fade_ms = 120;
 
 /* draws the `wallpaper` config line (swaybg -i PATH -m MODE -c BACKGROUND) */
 const char *const wallpaper_command = "swaybg";
+/* the overlay shows the wallpaper (any background-layer client) instead of
+ * the buffers: `wallpaper behind-overlay on|off` */
+const bool default_wallpaper_behind_overlay = true;
 
 /* the overlay's shelf: all its items together, in MiB (`shelf budget MB`) */
 const int default_shelf_budget_mb = 64;
