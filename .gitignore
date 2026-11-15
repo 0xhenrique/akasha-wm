@@ -5,3 +5,8 @@ compile_commands.json
 .cache/
 *.swp
 /subprojects/.wraplock
+/subprojects/*.wrap
+!/subprojects/libliftoff.wrap
+!/subprojects/seatd.wrap
+!/subprojects/wayland-protocols.wrap
+!/subprojects/wlroots.wrap
