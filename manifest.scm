@@ -17,5 +17,5 @@
    "wayland" "wayland-protocols" "libxkbcommon" "pixman" "libdrm" ,gl
    "libinput" "libseat" "eudev" "hwdata" "libdisplay-info"
    "libxcb" "xcb-util-wm" "xcb-util-renderutil" "xorg-server-xwayland"
-   "cairo" "pango"
+   "cairo" "pango" "swaybg"
    "coreutils" "bash" "gawk" "sed" "grep" "findutils" "procps" "diffutils"))
