@@ -647,13 +647,19 @@ static const struct wl_surface_listener surface_listener = {
 static void clock_arm(struct overlay *o, bool on) {
 	struct itimerspec spec = { 0 };
 	if (on) {
-		/* CPU use is measured between ticks: the first sample has none, so it is
-		 * left out until a quick first tick */
-		o->status.have_cpu = false;
+		/* CPU use is measured between two samples: against the one taken when
+		 * the overlay closed, it shows at once (the average since), and a
+		 * quick first tick makes it the current use */
 		slots_refresh(o);
+		if (getenv("AKASHA_STATUS_TRACE")) {
+			char left[2048];
+			slots_text(o, false, left, sizeof(left));
+			fprintf(stderr, "akasha-overlay: status on open: %s\n", left);
+		}
 		spec.it_value.tv_nsec = 250 * 1000000L;
 		spec.it_interval.tv_sec = 2;
 	} else {
+		status_tick(&o->status, "/");
 		/* hidden a while: one last tick lets NVML go (status_release) */
 		spec.it_value.tv_sec = STATUS_RELEASE_SECS;
 	}
@@ -1409,6 +1415,8 @@ int main(void) {
 		return 1;
 	}
 	o.status.cpu = -1;
+	/* the first sample, so even the first opening has a CPU figure */
+	status_tick(&o.status, "/");
 	slots_load(&o);
 	config_errors_load(&o);
 	shelf_budget_load(&o);

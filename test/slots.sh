@@ -15,10 +15,18 @@ wait_until '[ "$(wc -l < "$TEST_TMP/runs")" -ge 3 ]' 50
 # the last line, control characters made spaces, invalid UTF-8 replaced
 expect_in_file "$COMPOSITOR_LOG" "status slot 1:  *bad"
 
-# the overlay draws it all
+# the overlay draws it all; CPU at once, from the sample taken at the start
+# (then at each closing), not a moment later
 keys key:Super_L
 sleep 0.6
 ctl layers | grep -q "^akasha-overlay	overlay	.*	mapped$" || fail "overlay not shown"
+expect_in_file "$COMPOSITOR_LOG" "status on open: CPU [0-9]*%"
+keys key:Escape
+# closed and opened again: CPU at once again
+sleep 0.5
+keys key:Super_L
+wait_until '[ "$(grep -c "status on open: CPU [0-9]*%" "$COMPOSITOR_LOG")" = 2 ]'
+sleep 0.6
 keys key:Escape
 
 # a command that hangs is killed after 10s, with what it started
