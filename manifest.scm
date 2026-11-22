@@ -12,10 +12,22 @@
         (string-append "nvda@" branch)
         "mesa")))
 
-(specifications->manifest
- `("meson" "ninja" "gcc-toolchain" "pkg-config" "git" "nss-certs"
-   "wayland" "wayland-protocols" "libxkbcommon" "pixman" "libdrm" ,gl
-   "libinput" "libseat" "eudev" "hwdata" "libdisplay-info"
-   "libxcb" "xcb-util-wm" "xcb-util-renderutil" "xorg-server-xwayland"
-   "cairo" "pango" "swaybg"
-   "coreutils" "bash" "gawk" "sed" "grep" "findutils" "procps" "diffutils"))
+;; Xwayland links Mesa itself: on NVIDIA its glamor fails and X11 apps get
+;; llvmpipe (the CPU). nonguix's replace-mesa grafts nvda in its place.
+(define xwayland
+  (let ((x (specification->package "xorg-server-xwayland")))
+    (if (string=? gl "mesa")
+        x
+        ((module-ref (resolve-interface '(nonguix transformations)) 'replace-mesa)
+         x #:driver (specification->package gl)))))
+
+(concatenate-manifests
+ (list
+  (packages->manifest (list xwayland))
+  (specifications->manifest
+   `("meson" "ninja" "gcc-toolchain" "pkg-config" "git" "nss-certs"
+     "wayland" "wayland-protocols" "libxkbcommon" "pixman" "libdrm" ,gl
+     "libinput" "libseat" "eudev" "hwdata" "libdisplay-info"
+     "libxcb" "xcb-util-wm" "xcb-util-renderutil"
+     "cairo" "pango" "swaybg"
+     "coreutils" "bash" "gawk" "sed" "grep" "findutils" "procps" "diffutils"))))
