@@ -16,17 +16,17 @@
 #include <pango/pangocairo.h>
 #include "overlay.h"
 
-static const char *font_prompt = "Sans 28";
-static const char *font_list = "Sans 16";
-static const char *font_small = "Sans 11";
-static const double color_bg[4] = { 0.05, 0.05, 0.07, 0.94 };
+const char *font_prompt = "Sans 28";
+const char *font_list = "Sans 16";
+const char *font_small = "Sans 11";
+const double color_bg[4] = { 0.05, 0.05, 0.07, 0.94 };
 /* over the wallpaper, which is there to be seen */
-static const double color_bg_wallpaper[4] = { 0.05, 0.05, 0.07, 0.65 };
-static const double color_fg[4] = { 0.90, 0.90, 0.92, 1.0 };
-static const double color_dim[4] = { 0.55, 0.55, 0.60, 1.0 };
-static const double color_sel[4] = { 0.22, 0.42, 0.80, 0.90 };
-static const double color_panel[4] = { 1.0, 1.0, 1.0, 0.04 };
-static const double color_error[4] = { 0.95, 0.40, 0.38, 1.0 };
+const double color_bg_wallpaper[4] = { 0.05, 0.05, 0.07, 0.65 };
+const double color_fg[4] = { 0.90, 0.90, 0.92, 1.0 };
+const double color_dim[4] = { 0.55, 0.55, 0.60, 1.0 };
+const double color_sel[4] = { 0.22, 0.42, 0.80, 0.90 };
+const double color_panel[4] = { 1.0, 1.0, 1.0, 0.04 };
+const double color_error[4] = { 0.95, 0.40, 0.38, 1.0 };
 
 /* IPC */
 
@@ -252,7 +252,7 @@ static void refresh_names(struct overlay *o) {
 
 /* Drawing */
 
-static void buffer_destroy(struct buffer *b) {
+void buffer_destroy(struct buffer *b) {
 	if (b->wl) {
 		cairo_surface_destroy(b->cairo);
 		wl_buffer_destroy(b->wl);
@@ -270,7 +270,7 @@ static const struct wl_buffer_listener buffer_listener = {
 	.release = handle_buffer_release,
 };
 
-static struct buffer *get_buffer(struct overlay *o, struct buffer *buffers, int width, int height) {
+struct buffer *get_buffer(struct overlay *o, struct buffer *buffers, int width, int height) {
 	struct buffer *b = NULL;
 	for (size_t i = 0; i < 2; i++) {
 		if (!buffers[i].busy) {
@@ -314,11 +314,11 @@ static struct buffer *get_buffer(struct overlay *o, struct buffer *buffers, int 
 	return b;
 }
 
-static void set_color(cairo_t *cr, const double c[4]) {
+void set_color(cairo_t *cr, const double c[4]) {
 	cairo_set_source_rgba(cr, c[0], c[1], c[2], c[3]);
 }
 
-static void rounded_rect(cairo_t *cr, double x, double y, double w, double h, double r) {
+void rounded_rect(cairo_t *cr, double x, double y, double w, double h, double r) {
 	cairo_new_sub_path(cr);
 	cairo_arc(cr, x + w - r, y + r, r, -G_PI / 2, 0);
 	cairo_arc(cr, x + w - r, y + h - r, r, 0, G_PI / 2);
@@ -328,7 +328,7 @@ static void rounded_rect(cairo_t *cr, double x, double y, double w, double h, do
 }
 
 /* Draws text with its top-left at (x, y), ellipsized to max_w if > 0. */
-static void draw_text(cairo_t *cr, const char *font, const char *text,
+void draw_text(cairo_t *cr, const char *font, const char *text,
 		const double color[4], double x, double y, int max_w, int *w, int *h) {
 	PangoLayout *layout = pango_cairo_create_layout(cr);
 	PangoFontDescription *desc = pango_font_description_from_string(font);
@@ -355,7 +355,7 @@ static void draw_text(cairo_t *cr, const char *font, const char *text,
 	}
 }
 
-static void draw_row(cairo_t *cr, const char *text, const char *tag, bool selected,
+void draw_row(cairo_t *cr, const char *text, const char *tag, bool selected,
 		int x, int y, int w, int h) {
 	int pad = 14, th, tw = 0;
 	if (selected) {
@@ -375,7 +375,7 @@ static void draw_row(cairo_t *cr, const char *text, const char *tag, bool select
 }
 
 /* Buffer row: name, with the window title below */
-static void draw_buffer_row(cairo_t *cr, const char *name, const char *title, const char *tag,
+void draw_buffer_row(cairo_t *cr, const char *name, const char *title, const char *tag,
 		bool selected, int x, int y, int w, int h) {
 	if (!title || !*title) {
 		draw_row(cr, name, tag, selected, x, y, w, h);
@@ -1347,6 +1347,15 @@ static void handle_event_line(struct overlay *o, const char *line) {
 		render(o);
 		return;
 	}
+	/* MOD+Tab held: the popup, with akasha's selection */
+	if (strncmp(line, "switcher\t", 9) == 0) {
+		switcher_show(o, line + 9);
+		return;
+	}
+	if (strcmp(line, "switcher-end") == 0) {
+		switcher_hide(o);
+		return;
+	}
 	if (strcmp(line, "shelf\tclear") == 0) {
 		shelf_clear_all(o);
 		render(o);
@@ -1364,6 +1373,7 @@ static void handle_event_line(struct overlay *o, const char *line) {
 		}
 		return;
 	}
+	switcher_refresh(o);
 	if (o->visible) {
 		size_t keep = o->selected;
 		refresh_names(o);
@@ -1513,6 +1523,7 @@ int main(void) {
 	apps_finish(&o);
 	status_finish(&o.status);
 	hide(&o);
+	switcher_hide(&o);
 	wl_display_disconnect(o.display);
 	return 0;
 }

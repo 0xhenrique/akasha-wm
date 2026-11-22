@@ -326,6 +326,7 @@ int main(int argc, char *argv[]) {
 	wl_display_run(server.wl_display);
 	server.shutting_down = true;
 	fade_finish(&server);
+	switcher_finish(&server);
 	overlay_stop(&server);
 	wallpaper_finish(&server);
 	kills_finish(&server);

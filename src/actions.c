@@ -224,6 +224,7 @@ static const struct action actions[] = {
 	{ "next", buffer_next },
 	{ "prev", buffer_prev },
 	{ "toggle", buffer_toggle },
+	{ "switcher", switcher },
 	{ "buffer-list", buffer_list_log },
 	{ "kill", buffer_kill },
 	{ "kill!", buffer_kill_force },

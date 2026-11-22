@@ -193,13 +193,40 @@ struct overlay {
 
 	char config_error[600]; /* the config's bad lines, shown at the bottom */
 
+	/* the MOD+Tab popup (overlay-switcher.c): takes no keys, akasha has them */
+	struct wl_surface *sw_surface;
+	struct zwlr_layer_surface_v1 *sw_layer;
+	struct buffer sw_buffers[2];
+	int sw_width, sw_height, sw_scale;
+	char **sw_lines; /* `list`: name<TAB>state<TAB>title..., most recent first */
+	size_t n_sw;
+	char sw_sel[256];
+
 	bool running;
 };
 
 /* overlay.c */
+extern const char *font_prompt, *font_list, *font_small;
+extern const double color_bg[4], color_bg_wallpaper[4], color_fg[4], color_dim[4],
+	color_sel[4], color_panel[4], color_error[4];
 bool ipc_request(struct overlay *o, const char *cmd, char ***lines, size_t *n);
 void render(struct overlay *o);
 void hide(struct overlay *o);
+void buffer_destroy(struct buffer *b);
+struct buffer *get_buffer(struct overlay *o, struct buffer *buffers, int width, int height);
+void set_color(cairo_t *cr, const double c[4]);
+void rounded_rect(cairo_t *cr, double x, double y, double w, double h, double r);
+void draw_text(cairo_t *cr, const char *font, const char *text,
+	const double color[4], double x, double y, int max_w, int *w, int *h);
+void draw_row(cairo_t *cr, const char *text, const char *tag, bool selected,
+	int x, int y, int w, int h);
+void draw_buffer_row(cairo_t *cr, const char *name, const char *title, const char *tag,
+	bool selected, int x, int y, int w, int h);
+
+/* overlay-switcher.c */
+void switcher_show(struct overlay *o, const char *selected);
+void switcher_refresh(struct overlay *o);
+void switcher_hide(struct overlay *o);
 
 /* overlay-apps.c */
 void apps_load(struct overlay *o);

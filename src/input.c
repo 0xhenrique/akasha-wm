@@ -73,12 +73,17 @@ static bool is_modifier_sym(xkb_keysym_t sym) {
 		sym == XKB_KEY_Mode_switch || sym == XKB_KEY_Num_Lock;
 }
 
+/* Shift+Tab types ISO_Left_Tab: MOD+Shift+Tab is written with Tab */
+static xkb_keysym_t sym_plain(xkb_keysym_t sym) {
+	return sym == XKB_KEY_ISO_Left_Tab ? XKB_KEY_Tab : sym;
+}
+
 static bool combo_matches(struct akasha_server *server, const struct key_combo *want,
 		const struct key_combo *got) {
 	uint32_t mods = want->mods & MOD ? (want->mods & ~MOD) | server->modkey : want->mods;
 	/* with Shift, compare uppercased */
 	xkb_keysym_t sym = got->mods & WLR_MODIFIER_SHIFT ? xkb_keysym_to_upper(got->sym) : got->sym;
-	return mods == got->mods && want->sym == sym;
+	return mods == got->mods && sym_plain(want->sym) == sym_plain(sym);
 }
 
 static bool binding_starts_with(struct akasha_server *server, const struct binding *b,
@@ -276,6 +281,8 @@ static void keyboard_handle_modifiers(struct wl_listener *listener, void *data) 
 	} else {
 		wlr_seat_keyboard_notify_modifiers(server->seat, &keyboard->wlr_keyboard->modifiers);
 	}
+	/* letting go of MOD after MOD+Tab switches */
+	switcher_modifiers(server, wlr_keyboard_get_modifiers(keyboard->wlr_keyboard));
 }
 
 /*
@@ -359,16 +366,27 @@ static void keyboard_handle_key(struct wl_listener *listener, void *data) {
 		bind_repeat_stop(server);
 		if (server->locked) {
 			sequence_cancel(server);
+			switcher_end(server, false);
 		}
 		/* before running it, in case the binding moves keyboard focus */
 		key_swallow(server, event->keycode);
 		server->bind_ran = NULL;
+		bool switching = server->switcher_active;
 		for (int i = 0; i < nsyms && !handled; i++) {
 			handled = handle_builtin_binding(server, mods, syms[i]) ||
+				(switching && switcher_key(server, syms[i])) ||
 				(server->locked ? handle_locked_binding(server, mods, syms[i]) :
 					server->register_pending ?
 					layout_register_key(server, syms[i]) :
 					handle_binding(server, mods, syms[i]));
+		}
+		if (switching && server->switcher_active) {
+			/* another binding ran: the switcher gives up; other keys are
+			 * swallowed while it's up, the app never sees them */
+			if (handled && server->bind_ran && server->bind_ran->func != switcher) {
+				switcher_end(server, false);
+			}
+			handled = true;
 		}
 		if (!handled) {
 			key_unswallow(server, event->keycode);
@@ -401,8 +419,9 @@ static void keyboard_handle_destroy(struct wl_listener *listener, void *data) {
 	wl_list_remove(&keyboard->key.link);
 	wl_list_remove(&keyboard->destroy.link);
 	wl_list_remove(&keyboard->link);
-	/* its held key will never be released */
+	/* its held key will never be released, nor MOD after MOD+Tab */
 	bind_repeat_stop(keyboard->server);
+	switcher_end(keyboard->server, false);
 	free(keyboard);
 }
 

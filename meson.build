@@ -110,6 +110,7 @@ akasha_exe = executable(
 		'src/sandbox.c',
 		'src/toplevels.c',
 		'src/supervise.c',
+		'src/switcher.c',
 		'src/wallpaper.c',
 		'src/view.c',
 		'src/xdg.c',
@@ -124,7 +125,7 @@ wayland_client = dependency('wayland-client')
 
 overlay_exe = executable(
 	'akasha-overlay',
-	['src/overlay.c', 'src/overlay-shelf.c', 'src/overlay-apps.c', 'src/overlay-status.c', 'src/status.c'] + client_protocol_src,
+	['src/overlay.c', 'src/overlay-shelf.c', 'src/overlay-switcher.c', 'src/overlay-apps.c', 'src/overlay-status.c', 'src/status.c'] + client_protocol_src,
 	dependencies: [
 		wayland_client,
 		dependency('wayland-cursor'),

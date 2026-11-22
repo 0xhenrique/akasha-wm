@@ -35,7 +35,9 @@ const int default_shelf_budget_mb = 64;
 const struct keybinding keys[] = {
 	/* modifiers                keysym           function          argument */
 	{ MOD,                      XKB_KEY_Return,  spawn,            { .s = "xfce4-terminal" } },
-	{ MOD,                      XKB_KEY_Tab,     buffer_toggle,    { 0 } },
+	/* hold MOD: Tab cycles, a popup lists the buffers, release switches */
+	{ MOD,                      XKB_KEY_Tab,     switcher,         { 0 } },
+	{ MOD | WLR_MODIFIER_SHIFT, XKB_KEY_Tab,     switcher,         { .s = "back" } },
 	{ MOD,                      XKB_KEY_n,       buffer_next,      { 0 } },
 	{ MOD,                      XKB_KEY_p,       buffer_prev,      { 0 } },
 	{ MOD,                      XKB_KEY_q,       buffer_kill,      { 0 } },

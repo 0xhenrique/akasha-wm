@@ -281,6 +281,11 @@ struct akasha_server {
 	size_t n_swallowed;
 	struct key_combo chord[CHORD_MAX]; /* keys of a sequence typed so far */
 	size_t n_chord;
+	/* switcher.c: MOD+Tab held */
+	bool switcher_active, switcher_shown;
+	uint32_t switcher_hold; /* the modifiers whose release ends it */
+	char switcher_sel[256]; /* the selected buffer's name */
+	struct wl_event_source *switcher_timer;
 	bool shutting_down;
 };
 
@@ -496,6 +501,13 @@ size_t combo_describe(struct akasha_server *server, uint32_t mods, xkb_keysym_t 
 	char *buf, size_t size, bool space_before);
 void action_keys(struct akasha_server *server,
 	void (*func)(struct akasha_server *, const Arg *), char *buf, size_t size);
+
+/* switcher.c */
+void switcher(struct akasha_server *server, const Arg *arg);
+void switcher_end(struct akasha_server *server, bool commit);
+void switcher_modifiers(struct akasha_server *server, uint32_t mods);
+bool switcher_key(struct akasha_server *server, xkb_keysym_t sym);
+void switcher_finish(struct akasha_server *server);
 
 /* pane.c */
 void split_right(struct akasha_server *server, const Arg *arg);
