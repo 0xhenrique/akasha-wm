@@ -97,6 +97,7 @@ struct akasha_config {
 	int repeat_rate, repeat_delay;
 	char *xkb_layout, *xkb_variant, *xkb_options, *xkb_model;
 	char *cursor_theme; /* NULL: XCURSOR_THEME */
+	char *terminal;     /* NULL: $TERMINAL, xdg-terminal-exec, config.h terminals */
 	int cursor_size;    /* 0: XCURSOR_SIZE or 24 */
 	enum { XWAYLAND_LAZY, XWAYLAND_EAGER, XWAYLAND_OFF } xwayland;
 	bool shelf_keep_on_lock; /* else locking empties the overlay's shelf */
@@ -435,6 +436,7 @@ extern const float bgcolor[4];
 extern const char *const overlay;
 extern const bool restrict_egl_vendor;
 extern const char *const autostart[];
+extern const char *const terminals[];
 extern const char *const wallpaper_command;
 extern const bool default_wallpaper_behind_overlay;
 extern const int border_width;
@@ -501,6 +503,11 @@ size_t combo_describe(struct akasha_server *server, uint32_t mods, xkb_keysym_t 
 	char *buf, size_t size, bool space_before);
 void action_keys(struct akasha_server *server,
 	void (*func)(struct akasha_server *, const Arg *), char *buf, size_t size);
+
+/* run.c */
+void terminal(struct akasha_server *server, const Arg *arg);
+const char *terminal_command(struct akasha_server *server);
+void run_or_raise(struct akasha_server *server, const Arg *arg);
 
 /* switcher.c */
 void switcher(struct akasha_server *server, const Arg *arg);

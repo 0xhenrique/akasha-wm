@@ -106,6 +106,7 @@ akasha_exe = executable(
 		'src/main.c',
 		'src/output.c',
 		'src/pane.c',
+		'src/run.c',
 		'src/session.c',
 		'src/sandbox.c',
 		'src/toplevels.c',

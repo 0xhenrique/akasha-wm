@@ -53,6 +53,7 @@ static void config_clear(struct akasha_config *c) {
 	free(c->xkb_options);
 	free(c->xkb_model);
 	free(c->cursor_theme);
+	free(c->terminal);
 	free(c->wallpaper);
 	memset(c, 0, sizeof(*c));
 }
@@ -710,6 +711,15 @@ static bool parse_line(struct akasha_server *server, struct akasha_config *c, ch
 		} else {
 			return false;
 		}
+		return true;
+	}
+	if (strcmp(cmd, "terminal") == 0) {
+		/* terminal CMD: what MOD+Return and Terminal=true apps run */
+		if (!*rest) {
+			return false;
+		}
+		free(c->terminal);
+		c->terminal = strdup(rest);
 		return true;
 	}
 	if (strcmp(cmd, "cursor") == 0) {

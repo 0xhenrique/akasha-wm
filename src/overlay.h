@@ -49,6 +49,7 @@ struct app {
 	char *comment;
 	char *exec; /* a shell command, field codes removed */
 	char *wmclass;
+	bool terminal; /* Terminal=true: exec runs in akasha's terminal */
 };
 
 struct rect {

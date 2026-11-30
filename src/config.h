@@ -32,9 +32,17 @@ const bool default_wallpaper_behind_overlay = true;
 /* the overlay's shelf: all its items together, in MiB (`shelf budget MB`) */
 const int default_shelf_budget_mb = 64;
 
+/* MOD+Return when neither the config (`terminal CMD`), $TERMINAL nor
+ * xdg-terminal-exec say: the first of these on PATH */
+const char *const terminals[] = {
+	"foot", "alacritty", "kitty", "wezterm", "ghostty", "xfce4-terminal", "konsole",
+	"gnome-terminal", "xterm", NULL,
+};
+
 const struct keybinding keys[] = {
 	/* modifiers                keysym           function          argument */
-	{ MOD,                      XKB_KEY_Return,  spawn,            { .s = "xfce4-terminal" } },
+	/* $TERMINAL, xdg-terminal-exec, else the first of `terminals` installed */
+	{ MOD,                      XKB_KEY_Return,  terminal,         { 0 } },
 	/* hold MOD: Tab cycles, a popup lists the buffers, release switches */
 	{ MOD,                      XKB_KEY_Tab,     switcher,         { 0 } },
 	{ MOD | WLR_MODIFIER_SHIFT, XKB_KEY_Tab,     switcher,         { .s = "back" } },

@@ -221,6 +221,8 @@ void quit(struct akasha_server *server, const Arg *arg) {
 
 static const struct action actions[] = {
 	{ "spawn", spawn },
+	{ "terminal", terminal },
+	{ "run-or-raise", run_or_raise },
 	{ "next", buffer_next },
 	{ "prev", buffer_prev },
 	{ "toggle", buffer_toggle },

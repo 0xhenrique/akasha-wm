@@ -145,19 +145,13 @@ static void app_load(struct overlay *o, const char *path, const char *id) {
 		}
 	}
 	fclose(f);
-	if (app.exec && terminal) {
-		/* the terminal akasha's default MOD+Return opens, unless $TERMINAL says */
-		char *cmd = exec_command(app.exec);
-		size_t len = strlen(cmd) + 32;
-		free(app.exec);
-		app.exec = malloc(len);
-		snprintf(app.exec, len, "${TERMINAL:-foot} -e %s", cmd);
-		free(cmd);
-	} else if (app.exec) {
+	if (app.exec) {
 		char *cmd = exec_command(app.exec);
 		free(app.exec);
 		app.exec = cmd;
 	}
+	/* run in the terminal MOD+Return opens (akasha's `terminal` action) */
+	app.terminal = terminal;
 	if (hide || !application || !app.name || !app.exec || !*app.exec) {
 		free(app.name);
 		app.name = NULL; /* only blocks the id */
@@ -316,15 +310,19 @@ static const char *app_buffer(struct overlay *o, const struct app *app) {
 	return NULL;
 }
 
-/* Enter: the app's most recent buffer if it has one, else start it.
- * new_window (Shift+Enter): start it anyway. */
+/* Enter: akasha's run-or-raise, by the desktop file id or StartupWMClass:
+ * the app's most recent buffer if it has one (the next one if it's already
+ * there), else start it. new_window (Shift+Enter): start it anyway.
+ * Terminal=true apps always start, in akasha's terminal. */
 void app_open(struct overlay *o, size_t app_index, bool new_window, char *cmd, size_t size) {
 	const struct app *app = &o->apps[app_index];
-	const char *buffer = new_window ? NULL : app_buffer(o, app);
-	if (buffer) {
-		snprintf(cmd, size, "switch %s", buffer);
-	} else {
+	if (app->terminal) {
+		snprintf(cmd, size, "terminal %s", app->exec);
+	} else if (new_window) {
 		snprintf(cmd, size, "spawn %s", app->exec);
+	} else {
+		snprintf(cmd, size, "run-or-raise %s%s%s %s", app->id, app->wmclass ? "," : "",
+			app->wmclass ? app->wmclass : "", app->exec);
 	}
 }
 
