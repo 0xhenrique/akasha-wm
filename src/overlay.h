@@ -210,8 +210,10 @@ struct overlay {
 };
 
 /* overlay.c */
-extern const char *font_prompt, *font_list, *font_small;
-extern const double color_bg[4], color_bg_wallpaper[4], color_fg[4], color_dim[4],
+/* overlay-theme.c: from the config's `overlay` lines, else the defaults */
+extern char font_prompt[128], font_list[128], font_small[128];
+extern double theme_scale; /* the list font over its default size: rows grow with it */
+extern double color_bg[4], color_bg_wallpaper[4], color_fg[4], color_dim[4],
 	color_sel[4], color_panel[4], color_error[4];
 bool ipc_request(struct overlay *o, const char *cmd, char ***lines, size_t *n);
 void render(struct overlay *o);
@@ -227,7 +229,11 @@ void draw_row(cairo_t *cr, const char *text, const char *tag, bool selected,
 void draw_buffer_row(cairo_t *cr, const char *name, const char *title, const char *tag,
 	bool selected, int x, int y, int w, int h, cairo_surface_t *icon, int icon_size);
 
+/* overlay-theme.c */
+void theme_load(struct overlay *o);
+
 /* overlay-icons.c */
+void icons_set_theme(const char *name);
 cairo_surface_t *icon_get(struct overlay *o, const char *icon, int size, int scale);
 void icons_release(void);
 void icons_finish(void);

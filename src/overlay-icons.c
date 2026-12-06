@@ -56,6 +56,7 @@ static size_t n_entries;
 static char bases[BASES_MAX][4096];
 static size_t n_bases;
 static char user_theme[256];
+static char forced_theme[256]; /* the config's overlay icon-theme */
 
 static const char *const exts[] = {
 	"png",
@@ -327,7 +328,8 @@ static bool icon_find(const char *icon, int size, int scale, char *out, size_t o
 		return is_file(out);
 	}
 	bases_init();
-	const char *first[] = { user_theme[0] ? user_theme : "Adwaita", "hicolor" };
+	const char *first[] = { forced_theme[0] ? forced_theme : user_theme[0] ? user_theme :
+		"Adwaita", "hicolor" };
 	for (size_t i = 0; i < LENGTH(first); i++) {
 		if (find_helper(first[i], icon, size, scale, out, out_size, 0)) {
 			return true;
@@ -556,4 +558,13 @@ void icons_finish(void) {
 	themes = NULL;
 	n_themes = 0;
 	n_bases = 0;
+}
+
+/* `overlay icon-theme NAME` (NULL: gtk-3.0's, else Adwaita); a change looks
+ * every icon up again */
+void icons_set_theme(const char *name) {
+	if (strcmp(name ? name : "", forced_theme) != 0) {
+		snprintf(forced_theme, sizeof(forced_theme), "%s", name ? name : "");
+		icons_finish();
+	}
 }

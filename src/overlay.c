@@ -2,6 +2,7 @@
 #include <ctype.h>
 #include <errno.h>
 #include <linux/input-event-codes.h>
+#include <math.h>
 #include <poll.h>
 #include <signal.h>
 #include <stdio.h>
@@ -15,18 +16,6 @@
 #include <unistd.h>
 #include <pango/pangocairo.h>
 #include "overlay.h"
-
-const char *font_prompt = "Sans 28";
-const char *font_list = "Sans 16";
-const char *font_small = "Sans 11";
-const double color_bg[4] = { 0.05, 0.05, 0.07, 0.94 };
-/* over the wallpaper, which is there to be seen */
-const double color_bg_wallpaper[4] = { 0.05, 0.05, 0.07, 0.65 };
-const double color_fg[4] = { 0.90, 0.90, 0.92, 1.0 };
-const double color_dim[4] = { 0.55, 0.55, 0.60, 1.0 };
-const double color_sel[4] = { 0.22, 0.42, 0.80, 0.90 };
-const double color_panel[4] = { 1.0, 1.0, 1.0, 0.04 };
-const double color_error[4] = { 0.95, 0.40, 0.38, 1.0 };
 
 /* IPC */
 
@@ -446,7 +435,7 @@ void render(struct overlay *o) {
 	cairo_set_operator(cr, CAIRO_OPERATOR_OVER);
 
 	int w = o->width, h = o->height;
-	int margin = 64, gap = 48, row_h = 40, tw, th;
+	int margin = 64, gap = 48, row_h = (int)lround(40 * theme_scale), tw, th;
 	bool with_shelf = o->n_shelf > 0 || o->dnd_over;
 	int shelf_w = with_shelf ? (w - 2 * margin - gap < 760 ? (w - 2 * margin - gap) * 2 / 5 : 380) : 0;
 	int col_w = w - 2 * margin - (with_shelf ? shelf_w + gap : 0);
@@ -506,7 +495,7 @@ void render(struct overlay *o) {
 	y += 24;
 	int list_top = y;
 
-	int buf_row_h = 52;
+	int buf_row_h = (int)lround(52 * theme_scale);
 	int max_rows = (h - y - margin) / buf_row_h;
 	if (max_rows < 1) {
 		max_rows = 1;
@@ -1378,6 +1367,7 @@ static void handle_event_line(struct overlay *o, const char *line) {
 		config_errors_load(o);
 		shelf_budget_load(o);
 		wallpaper_load(o);
+		theme_load(o);
 		render(o);
 		return;
 	}
@@ -1488,6 +1478,7 @@ int main(void) {
 	config_errors_load(&o);
 	shelf_budget_load(&o);
 	wallpaper_load(&o);
+	theme_load(&o);
 	o.xkb = xkb_context_new(XKB_CONTEXT_NO_FLAGS);
 	o.repeat_fd = timerfd_create(CLOCK_MONOTONIC, TFD_CLOEXEC | TFD_NONBLOCK);
 	o.clock_fd = timerfd_create(CLOCK_MONOTONIC, TFD_CLOEXEC | TFD_NONBLOCK);

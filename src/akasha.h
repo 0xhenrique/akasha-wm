@@ -98,6 +98,10 @@ struct akasha_config {
 	char *xkb_layout, *xkb_variant, *xkb_options, *xkb_model;
 	char *cursor_theme; /* NULL: XCURSOR_THEME */
 	char *terminal;     /* NULL: $TERMINAL, xdg-terminal-exec, config.h terminals */
+	/* overlay KEY VALUE: the overlay's look (fonts, colours, icon theme), checked
+	 * here, handed to it as they are (IPC overlay-theme); later lines win */
+	char **overlay_theme; /* "key\tvalue" */
+	size_t n_overlay_theme;
 	int cursor_size;    /* 0: XCURSOR_SIZE or 24 */
 	enum { XWAYLAND_LAZY, XWAYLAND_EAGER, XWAYLAND_OFF } xwayland;
 	bool shelf_keep_on_lock; /* else locking empties the overlay's shelf */

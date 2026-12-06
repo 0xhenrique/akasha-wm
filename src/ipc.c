@@ -207,6 +207,19 @@ static void handle_command(struct ipc_client *client, char *line) {
 		reply_ok(client);
 		return;
 	}
+	if (strcmp(line, "overlay-theme") == 0) {
+		/* key<TAB>value from the config's overlay lines, in order */
+		for (size_t i = 0; i < server->config.n_overlay_theme; i++) {
+			char entry[IPC_LINE_MAX];
+			snprintf(entry, sizeof(entry), "%s", server->config.overlay_theme[i]);
+			size_t key_len = strcspn(entry, "\t");
+			const char *f[] = { entry, entry[key_len] ? entry + key_len + 1 : "" };
+			entry[key_len] = '\0';
+			client_send(client, f, 2);
+		}
+		reply_ok(client);
+		return;
+	}
 	if (strcmp(line, "shelf-budget") == 0) {
 		char mb[16];
 		snprintf(mb, sizeof(mb), "%d", server->config.shelf_budget_mb);

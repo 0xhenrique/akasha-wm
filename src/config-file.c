@@ -54,6 +54,10 @@ static void config_clear(struct akasha_config *c) {
 	free(c->xkb_model);
 	free(c->cursor_theme);
 	free(c->terminal);
+	for (size_t i = 0; i < c->n_overlay_theme; i++) {
+		free(c->overlay_theme[i]);
+	}
+	free(c->overlay_theme);
 	free(c->wallpaper);
 	memset(c, 0, sizeof(*c));
 }
@@ -549,6 +553,57 @@ static bool on_path(const char *cmd) {
 	return false;
 }
 
+/* #rrggbb or #rrggbbaa, nothing else */
+static bool is_color(const char *s) {
+	if (*s != '#') {
+		return false;
+	}
+	size_t len = strspn(s + 1, "0123456789abcdefABCDEF");
+	return (len == 6 || len == 8) && !s[1 + len];
+}
+
+/*
+ * overlay KEY VALUE: the overlay's look. font FAMILY [SIZE] (the list's
+ * size, 6-72; the prompt and small text follow), icon-theme NAME, and the
+ * colours: background, background-wallpaper, text, dim, selection, panel,
+ * error.
+ */
+static bool parse_overlay_theme(struct akasha_config *c, char *rest) {
+	static const char *const colors[] = { "background", "background-wallpaper", "text",
+		"dim", "selection", "panel", "error" };
+	char *value = rest + strcspn(rest, " \t");
+	if (*value) {
+		*value++ = '\0';
+		value += strspn(value, " \t");
+	}
+	if (!*value) {
+		return false;
+	}
+	bool ok = false;
+	for (size_t i = 0; i < LENGTH(colors) && !ok; i++) {
+		ok = strcmp(rest, colors[i]) == 0 && is_color(value);
+	}
+	if (strcmp(rest, "font") == 0) {
+		/* a size at the end, if the last word is a number */
+		const char *last = strrchr(value, ' ');
+		last = last ? last + 1 : NULL;
+		int size;
+		ok = !last || strspn(last, "0123456789") != strlen(last) ||
+			parse_int(last, 6, 72, &size);
+	} else if (strcmp(rest, "icon-theme") == 0) {
+		ok = !strchr(value, '/') && strcmp(value, ".") != 0 && strcmp(value, "..") != 0;
+	}
+	if (!ok) {
+		return false;
+	}
+	size_t len = strlen(rest) + strlen(value) + 2;
+	char *line = malloc(len);
+	snprintf(line, len, "%s\t%s", rest, value);
+	c->overlay_theme = realloc(c->overlay_theme, (c->n_overlay_theme + 1) * sizeof(char *));
+	c->overlay_theme[c->n_overlay_theme++] = line;
+	return true;
+}
+
 /* wallpaper PATH [MODE] | none | behind-overlay on|off: MODE as desktops name
  * it, swaybg's in the end */
 static bool parse_wallpaper(struct akasha_config *c, char *rest) {
@@ -712,6 +767,9 @@ static bool parse_line(struct akasha_server *server, struct akasha_config *c, ch
 			return false;
 		}
 		return true;
+	}
+	if (strcmp(cmd, "overlay") == 0) {
+		return parse_overlay_theme(c, rest);
 	}
 	if (strcmp(cmd, "terminal") == 0) {
 		/* terminal CMD: what MOD+Return and Terminal=true apps run */

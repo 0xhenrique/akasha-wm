@@ -5,15 +5,17 @@
  * draws what the `switcher NAME` events say, until `switcher-end`.
  */
 #define _GNU_SOURCE
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include "overlay.h"
 
 #define SW_ROWS_MAX 10
-#define SW_ROW_H 52
+/* they grow with the font (overlay font ... SIZE) */
+#define SW_ROW_H ((int)lround(52 * theme_scale))
 #define SW_PAD 12
-#define SW_WIDTH 560
+#define SW_WIDTH ((int)lround(560 * theme_scale))
 
 static void lines_free(struct overlay *o) {
 	for (size_t i = 0; i < o->n_sw; i++) {
