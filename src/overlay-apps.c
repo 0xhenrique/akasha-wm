@@ -1,6 +1,7 @@
 /* Launcher: installed applications (.desktop files) in the overlay list */
 #define _GNU_SOURCE
 #include <ctype.h>
+#include <limits.h>
 #include <dirent.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -14,6 +15,8 @@
 static void app_free(struct app *app) {
 	free(app->id);
 	free(app->name);
+	free(app->name_c);
+	free(app->icon);
 	free(app->comment);
 	free(app->exec);
 	free(app->wmclass);
@@ -80,6 +83,76 @@ static bool in_path(const char *prog) {
 	return found;
 }
 
+/*
+ * The locale's names for Name[...] keys, best first, as the desktop entry
+ * spec matches them: lang_COUNTRY@MODIFIER, lang_COUNTRY, lang@MODIFIER, lang
+ * (from LC_ALL, LC_MESSAGES or LANG; pt_BR.UTF-8 -> pt_BR, pt).
+ */
+static char locales[4][64];
+static size_t n_locales;
+static bool locales_read;
+
+static void locales_init(void) {
+	if (locales_read) {
+		return;
+	}
+	locales_read = true;
+	const char *env = NULL, *vars[] = { "LC_ALL", "LC_MESSAGES", "LANG" };
+	for (size_t i = 0; i < LENGTH(vars) && !(env && *env); i++) {
+		env = getenv(vars[i]);
+	}
+	if (!env || !*env || strcmp(env, "C") == 0 || strncmp(env, "C.", 2) == 0 ||
+			strcmp(env, "POSIX") == 0) {
+		return;
+	}
+	char lang[32], country[32] = "", modifier[32] = "";
+	size_t len = strcspn(env, "_.@");
+	snprintf(lang, sizeof(lang), "%.*s", (int)len, env);
+	const char *p = env + len;
+	if (*p == '_') {
+		p++;
+		size_t clen = strcspn(p, ".@");
+		snprintf(country, sizeof(country), "%.*s", (int)clen, p);
+		p += clen;
+	}
+	p += strcspn(p, "@");
+	if (*p == '@') {
+		snprintf(modifier, sizeof(modifier), "%s", p + 1);
+	}
+	if (*country && *modifier) {
+		snprintf(locales[n_locales++], 64, "%s_%s@%s", lang, country, modifier);
+	}
+	if (*country) {
+		snprintf(locales[n_locales++], 64, "%s_%s", lang, country);
+	}
+	if (*modifier) {
+		snprintf(locales[n_locales++], 64, "%s@%s", lang, modifier);
+	}
+	snprintf(locales[n_locales++], 64, "%s", lang);
+}
+
+/* "Name" -> 0, "Name[pt_BR]" -> how good a match (1 best), -1 not ours */
+static int locale_rank(const char *key, const char *base) {
+	size_t len = strlen(base);
+	if (strncmp(key, base, len) != 0) {
+		return -1;
+	}
+	if (!key[len]) {
+		return (int)LENGTH(locales) + 1; /* untranslated: the worst match */
+	}
+	if (key[len] != '[') {
+		return -1;
+	}
+	const char *loc = key + len + 1;
+	size_t loc_len = strcspn(loc, "]");
+	for (size_t i = 0; i < n_locales; i++) {
+		if (strlen(locales[i]) == loc_len && strncmp(locales[i], loc, loc_len) == 0) {
+			return (int)i + 1;
+		}
+	}
+	return -1;
+}
+
 static bool seen(struct overlay *o, const char *id) {
 	for (size_t i = 0; i < o->n_apps; i++) {
 		if (strcmp(o->apps[i].id, id) == 0) {
@@ -101,6 +174,9 @@ static void app_load(struct overlay *o, const char *path, const char *id) {
 	}
 	struct app app = { .id = strdup(id) };
 	bool in_entry = false, application = false, hide = false, terminal = false;
+	/* the best Name[...] and Comment[...] for the locale so far */
+	int name_rank = INT_MAX, comment_rank = INT_MAX, rank;
+	locales_init();
 	char line[4096];
 	while (fgets(line, sizeof(line), f)) {
 		line[strcspn(line, "\r\n")] = '\0';
@@ -131,10 +207,25 @@ static void app_load(struct overlay *o, const char *path, const char *id) {
 			char *prog = unescape(value);
 			hide |= !in_path(prog);
 			free(prog);
-		} else if (strcmp(key, "Name") == 0) {
-			field = &app.name;
-		} else if (strcmp(key, "Comment") == 0) {
-			field = &app.comment;
+		} else if ((rank = locale_rank(key, "Name")) >= 0) {
+			if (!key[4] && !app.name_c) {
+				app.name_c = unescape(value); /* the untranslated one matches too */
+			}
+			if (rank < name_rank) {
+				name_rank = rank;
+				free(app.name);
+				app.name = NULL;
+				field = &app.name;
+			}
+		} else if ((rank = locale_rank(key, "Comment")) >= 0) {
+			if (rank < comment_rank) {
+				comment_rank = rank;
+				free(app.comment);
+				app.comment = NULL;
+				field = &app.comment;
+			}
+		} else if (strcmp(key, "Icon") == 0) {
+			field = &app.icon;
 		} else if (strcmp(key, "Exec") == 0) {
 			field = &app.exec;
 		} else if (strcmp(key, "StartupWMClass") == 0) {
@@ -228,6 +319,7 @@ void apps_load(struct overlay *o) {
 	}
 	snprintf(o->apps_stamp, sizeof(o->apps_stamp), "%s", stamp);
 	apps_clear(o);
+	icons_finish(); /* a new app may bring icons: look them up again */
 	for (size_t i = 0; i < n; i++) {
 		apps_scan(o, dirs[i], "", APPS_DEPTH);
 	}
@@ -258,7 +350,8 @@ static int app_score(const struct app *app, const char *q) {
 		if (len == 0) {
 			break;
 		}
-		if (!word_prefix(app->name, w, len) && !word_prefix(app->id, w, len)) {
+		if (!word_prefix(app->name, w, len) && !word_prefix(app->id, w, len) &&
+				!(app->name_c && word_prefix(app->name_c, w, len))) {
 			return -1;
 		}
 		any = true;
@@ -331,6 +424,35 @@ bool app_running(struct overlay *o, size_t app_index) {
 }
 
 void apps_finish(struct overlay *o) {
+	icons_finish();
 	apps_clear(o);
 	free(o->app_matches);
+}
+
+/* A buffer's icon: its app's (by desktop file id or StartupWMClass), else
+ * the app id taken as an icon name, as is and lowercased (Emacs -> emacs) */
+cairo_surface_t *buffer_icon(struct overlay *o, const char *app_id, int size, int scale) {
+	if (!app_id || !*app_id) {
+		return NULL;
+	}
+	for (size_t i = 0; i < o->n_apps; i++) {
+		const struct app *app = &o->apps[i];
+		if (app->name && app->icon && (strcasecmp(app_id, app->id) == 0 ||
+				(app->wmclass && strcasecmp(app_id, app->wmclass) == 0))) {
+			return icon_get(o, app->icon, size, scale);
+		}
+	}
+	cairo_surface_t *icon = icon_get(o, app_id, size, scale);
+	if (!icon) {
+		char lower[256];
+		size_t i = 0;
+		for (; app_id[i] && i < sizeof(lower) - 1; i++) {
+			lower[i] = tolower((unsigned char)app_id[i]);
+		}
+		lower[i] = '\0';
+		if (strcmp(lower, app_id) != 0) {
+			icon = icon_get(o, lower, size, scale);
+		}
+	}
+	return icon;
 }

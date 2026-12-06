@@ -23,6 +23,7 @@
 #define SHELF_BUDGET_DEFAULT (64u << 20)
 #define ROWS_MAX 64
 #define SCROLLBAR_W 6
+#define ICON_SIZE 32 /* app icons in the rows */
 
 struct buffer {
 	struct wl_buffer *wl;
@@ -45,7 +46,9 @@ struct item {
 /* An installed application, from its .desktop file (overlay-apps.c) */
 struct app {
 	char *id; /* desktop file id: firefox, org.gnome.Nautilus */
-	char *name; /* NULL: hidden, only there to hide the same id elsewhere */
+	char *name; /* in the locale's language; NULL: hidden, only there to hide the same id elsewhere */
+	char *name_c; /* the untranslated Name, matched too */
+	char *icon; /* Icon: a theme icon name or a path */
 	char *comment;
 	char *exec; /* a shell command, field codes removed */
 	char *wmclass;
@@ -222,7 +225,13 @@ void draw_text(cairo_t *cr, const char *font, const char *text,
 void draw_row(cairo_t *cr, const char *text, const char *tag, bool selected,
 	int x, int y, int w, int h);
 void draw_buffer_row(cairo_t *cr, const char *name, const char *title, const char *tag,
-	bool selected, int x, int y, int w, int h);
+	bool selected, int x, int y, int w, int h, cairo_surface_t *icon, int icon_size);
+
+/* overlay-icons.c */
+cairo_surface_t *icon_get(struct overlay *o, const char *icon, int size, int scale);
+void icons_release(void);
+void icons_finish(void);
+cairo_surface_t *image_decode(const void *data, size_t len);
 
 /* overlay-switcher.c */
 void switcher_show(struct overlay *o, const char *selected);
@@ -234,6 +243,7 @@ void apps_load(struct overlay *o);
 void apps_match(struct overlay *o);
 void app_open(struct overlay *o, size_t app_index, bool new_window, char *cmd, size_t size);
 bool app_running(struct overlay *o, size_t app_index);
+cairo_surface_t *buffer_icon(struct overlay *o, const char *app_id, int size, int scale);
 void apps_finish(struct overlay *o);
 
 /* overlay-status.c */

@@ -374,15 +374,37 @@ void draw_row(cairo_t *cr, const char *text, const char *tag, bool selected,
 		w - 2 * pad - tw, NULL, NULL);
 }
 
-/* Buffer row: name, with the window title below */
+/* Buffer row: name, with the window title below. icon_size > 0 keeps a
+ * column that wide on the left for the app's icon (drawn if there is one;
+ * its pixels are icon_size times the buffer scale). */
 void draw_buffer_row(cairo_t *cr, const char *name, const char *title, const char *tag,
-		bool selected, int x, int y, int w, int h) {
-	if (!title || !*title) {
+		bool selected, int x, int y, int w, int h, cairo_surface_t *icon, int icon_size) {
+	int pad = 14, nh, th = 0, tw = 0;
+	bool filled = false;
+	if (icon_size > 0) {
+		if (selected) { /* the whole row, icon too */
+			set_color(cr, color_sel);
+			rounded_rect(cr, x, y, w, h, 6);
+			cairo_fill(cr);
+			filled = true;
+		}
+		if (icon) {
+			double s = (double)icon_size / cairo_image_surface_get_width(icon);
+			cairo_save(cr);
+			cairo_translate(cr, x + pad, y + (h - icon_size) / 2.0);
+			cairo_scale(cr, s, s);
+			cairo_set_source_surface(cr, icon, 0, 0);
+			cairo_paint(cr);
+			cairo_restore(cr);
+		}
+		x += icon_size + pad - 4;
+		w -= icon_size + pad - 4;
+	}
+	if ((!title || !*title) && !filled) {
 		draw_row(cr, name, tag, selected, x, y, w, h);
 		return;
 	}
-	int pad = 14, nh, th, tw = 0;
-	if (selected) {
+	if (selected && !filled) {
 		set_color(cr, color_sel);
 		rounded_rect(cr, x, y, w, h, 6);
 		cairo_fill(cr);
@@ -395,11 +417,16 @@ void draw_buffer_row(cairo_t *cr, const char *name, const char *title, const cha
 	}
 	int text_w = w - 2 * pad - tw;
 	draw_text(cr, font_list, name, NULL, 0, 0, text_w, NULL, &nh);
-	draw_text(cr, font_small, title, NULL, 0, 0, text_w, NULL, &th);
+	th = 0;
+	if (title && *title) {
+		draw_text(cr, font_small, title, NULL, 0, 0, text_w, NULL, &th);
+	}
 	int top = y + (h - nh - th) / 2;
 	draw_text(cr, font_list, name, color_fg, x + pad, top, text_w, NULL, NULL);
-	draw_text(cr, font_small, title, selected ? color_fg : color_dim, x + pad, top + nh,
-		text_w, NULL, NULL);
+	if (title && *title) {
+		draw_text(cr, font_small, title, selected ? color_fg : color_dim, x + pad, top + nh,
+			text_w, NULL, NULL);
+	}
 }
 
 void render(struct overlay *o) {
@@ -500,11 +527,15 @@ void render(struct overlay *o) {
 			char shown[300];
 			snprintf(shown, sizeof(shown), "%s%s", !o->commands && mark_find(o, o->names[idx]) >= 0 ?
 				"● " : "", o->names[idx]);
-			draw_buffer_row(cr, shown, o->titles[idx], tag, sel, x0, y, col_w, buf_row_h);
+			cairo_surface_t *icon = o->commands ? NULL :
+				buffer_icon(o, o->app_ids[idx], ICON_SIZE, scale);
+			draw_buffer_row(cr, shown, o->titles[idx], tag, sel, x0, y, col_w, buf_row_h,
+				icon, o->commands ? 0 : ICON_SIZE);
 		} else if (i < o->n_matches + o->n_app_matches) {
 			size_t a = o->app_matches[i - o->n_matches];
 			draw_buffer_row(cr, o->apps[a].name, o->apps[a].comment,
-				app_running(o, a) ? "app, running" : "app", sel, x0, y, col_w, buf_row_h);
+				app_running(o, a) ? "app, running" : "app", sel, x0, y, col_w, buf_row_h,
+				icon_get(o, o->apps[a].icon, ICON_SIZE, scale), ICON_SIZE);
 		} else {
 			char line[300];
 			snprintf(line, sizeof(line), "Run: %s", o->query);
@@ -728,6 +759,9 @@ void hide(struct overlay *o) {
 	/* don't keep fullscreen buffers while hidden */
 	for (size_t i = 0; i < LENGTH(o->buffers); i++) {
 		buffer_destroy(&o->buffers[i]);
+	}
+	if (!o->sw_surface) {
+		icons_release(); /* the pictures, while nothing shows them */
 	}
 }
 

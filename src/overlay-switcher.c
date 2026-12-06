@@ -90,8 +90,10 @@ static void switcher_render(struct overlay *o) {
 		field(o->sw_lines[i], 2, title, sizeof(title));
 		/* "new" and "visible" (in another pane) say so; hidden and current don't */
 		const char *tag = strcmp(state, "new") == 0 || strcmp(state, "visible") == 0 ? state : NULL;
+		char app_id[256];
+		field(o->sw_lines[i], 3, app_id, sizeof(app_id));
 		draw_buffer_row(cr, name, title, tag, i == sel, SW_PAD, y, o->sw_width - 2 * SW_PAD,
-			SW_ROW_H);
+			SW_ROW_H, buffer_icon(o, app_id, ICON_SIZE, scale), ICON_SIZE);
 		y += SW_ROW_H;
 		if (tlen < sizeof(trace)) {
 			tlen += snprintf(trace + tlen, sizeof(trace) - tlen, "%s%s%s%s", tlen ? " " : "",
@@ -185,6 +187,7 @@ void switcher_show(struct overlay *o, const char *selected) {
 		return;
 	}
 	hide(o); /* the big overlay makes way */
+	apps_load(o); /* their icons */
 	lines_free(o);
 	ipc_request(o, "list", &o->sw_lines, &o->n_sw);
 	if (o->n_sw == 0) {
@@ -211,4 +214,7 @@ void switcher_hide(struct overlay *o) {
 		buffer_destroy(&o->sw_buffers[i]);
 	}
 	lines_free(o);
+	if (!o->visible) {
+		icons_release();
+	}
 }

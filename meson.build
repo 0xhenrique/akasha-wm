@@ -124,17 +124,26 @@ akashactl_exe = executable('akashactl', 'src/akashactl.c', install: true)
 
 wayland_client = dependency('wayland-client')
 
+# SVG icons in the launcher, and the other picture formats (gdk-pixbuf comes
+# with librsvg); without them, PNG only
+rsvg = dependency('librsvg-2.0', required: false)
+pixbuf = dependency('gdk-pixbuf-2.0', required: false)
+have_rsvg = rsvg.found() and pixbuf.found()
+summary('svg icons', have_rsvg, bool_yn: true)
+
 overlay_exe = executable(
 	'akasha-overlay',
-	['src/overlay.c', 'src/overlay-shelf.c', 'src/overlay-switcher.c', 'src/overlay-apps.c', 'src/overlay-status.c', 'src/status.c'] + client_protocol_src,
+	['src/overlay.c', 'src/overlay-shelf.c', 'src/overlay-switcher.c', 'src/overlay-apps.c', 'src/overlay-icons.c', 'src/overlay-status.c', 'src/status.c'] + client_protocol_src,
+	c_args: have_rsvg ? ['-DHAVE_RSVG'] : [],
 	dependencies: [
 		wayland_client,
 		dependency('wayland-cursor'),
 		dependency('cairo'),
 		dependency('pangocairo'),
 		dependency('dl', required: false),
+		meson.get_compiler('c').find_library('m', required: false),
 		xkbcommon,
-	],
+	] + (have_rsvg ? [rsvg, pixbuf] : []),
 	install: true,
 )
 
