@@ -166,40 +166,45 @@ static void chord_announce(struct akasha_server *server) {
 /*
  * One key towards a binding. The later of the bindings it completes or starts
  * wins (like single keys). A sequence that leads nowhere is dropped, keys and
- * all, like Emacs' "C-x z is undefined".
+ * all, like Emacs' "C-x z is undefined". syms: what the key types, best
+ * first (the active layout's, then the fallbacks of key_candidates).
  */
-static bool handle_binding(struct akasha_server *server,
-		uint32_t mods, xkb_keysym_t sym) {
+static bool handle_binding(struct akasha_server *server, uint32_t mods,
+		const xkb_keysym_t *syms, size_t nsyms) {
 	struct akasha_config *c = &server->config;
-	if (server->n_chord > 0 && is_modifier_sym(sym)) {
+	if (nsyms == 0 || (server->n_chord > 0 && is_modifier_sym(syms[0]))) {
 		return false;
 	}
 	struct key_combo keys[CHORD_MAX];
 	size_t n = server->n_chord;
 	memcpy(keys, server->chord, n * sizeof(*keys));
-	keys[n++] = (struct key_combo){ mods, sym };
-	for (size_t i = c->n_bindings; i-- > 0;) {
-		struct binding *b = &c->bindings[i];
-		if (!binding_starts_with(server, b, keys, n)) {
-			continue;
-		}
-		if (b->n_keys > n) {
-			/* a prefix: wait for the next key */
-			if (n < CHORD_MAX) {
-				server->chord[server->n_chord++] = keys[n - 1];
-				chord_announce(server);
+	n++;
+	for (size_t s = 0; s < nsyms; s++) {
+		keys[n - 1] = (struct key_combo){ mods, syms[s] };
+		for (size_t i = c->n_bindings; i-- > 0;) {
+			struct binding *b = &c->bindings[i];
+			if (!binding_starts_with(server, b, keys, n)) {
+				continue;
 			}
+			if (b->n_keys > n) {
+				/* a prefix: wait for the next key */
+				if (n < CHORD_MAX) {
+					server->chord[server->n_chord++] = keys[n - 1];
+					chord_announce(server);
+				}
+				return true;
+			}
+			chord_end(server);
+			if (!b->func) {
+				return n > 1; /* unbound: a single key goes to the client */
+			}
+			server->bind_ran = b;
+			b->func(server, &b->arg);
 			return true;
 		}
-		chord_end(server);
-		if (!b->func) {
-			return n > 1; /* unbound: a single key goes to the client */
-		}
-		server->bind_ran = b;
-		b->func(server, &b->arg);
-		return true;
 	}
 	if (n > 1) {
+		keys[n - 1] = (struct key_combo){ mods, syms[0] };
 		char seq[256] = "";
 		for (size_t i = 0, len = 0; i < n && len < sizeof(seq); i++) {
 			len += combo_describe(server, keys[i].mods, keys[i].sym, seq + len, sizeof(seq) - len, i > 0);
@@ -212,23 +217,65 @@ static bool handle_binding(struct akasha_server *server,
 }
 
 /* While locked only single keys bound with --locked run (volume keys) */
-static bool handle_locked_binding(struct akasha_server *server,
-		uint32_t mods, xkb_keysym_t sym) {
+static bool handle_locked_binding(struct akasha_server *server, uint32_t mods,
+		const xkb_keysym_t *syms, size_t nsyms) {
 	struct akasha_config *c = &server->config;
-	struct key_combo key = { mods, sym };
-	for (size_t i = c->n_bindings; i-- > 0;) {
-		struct binding *b = &c->bindings[i];
-		if (b->n_keys != 1 || !binding_starts_with(server, b, &key, 1)) {
-			continue;
+	for (size_t s = 0; s < nsyms; s++) {
+		struct key_combo key = { mods, syms[s] };
+		for (size_t i = c->n_bindings; i-- > 0;) {
+			struct binding *b = &c->bindings[i];
+			if (b->n_keys != 1 || !binding_starts_with(server, b, &key, 1)) {
+				continue;
+			}
+			if (!b->locked || !b->func) {
+				return false;
+			}
+			server->bind_ran = b;
+			b->func(server, &b->arg);
+			return true;
 		}
-		if (!b->locked || !b->func) {
-			return false;
-		}
-		server->bind_ran = b;
-		b->func(server, &b->arg);
-		return true;
 	}
 	return false;
+}
+
+/*
+ * What a key can mean to bindings: what it types in the active layout, then,
+ * when that's no Latin letter (a Cyrillic, Greek, Hebrew... layout is on),
+ * what the same key types in the keymap's other layouts, in order. So with
+ * "us,ru" on ru, MOD+t still runs MOD+t's binding; a German ö stays ö.
+ */
+static size_t key_candidates(struct xkb_state *state, xkb_keycode_t keycode,
+		const xkb_keysym_t *syms, int nsyms, xkb_keysym_t *out, size_t cap) {
+	size_t n = 0;
+	bool latin = false;
+	for (int i = 0; i < nsyms && n < cap; i++) {
+		out[n++] = syms[i];
+		latin |= xkb_keysym_to_utf32(syms[i]) <= 0xff;
+	}
+	if (latin || nsyms == 0) {
+		return n;
+	}
+	struct xkb_keymap *keymap = xkb_state_get_keymap(state);
+	xkb_layout_index_t active = xkb_state_key_get_layout(state, keycode);
+	xkb_layout_index_t layouts = xkb_keymap_num_layouts_for_key(keymap, keycode);
+	for (xkb_layout_index_t l = 0; l < layouts && n < cap; l++) {
+		if (l == active) {
+			continue;
+		}
+		const xkb_keysym_t *other;
+		int m = xkb_keymap_key_get_syms_by_level(keymap, keycode, l,
+			xkb_state_key_get_level(state, keycode, l), &other);
+		for (int i = 0; i < m && n < cap; i++) {
+			bool seen = false;
+			for (size_t j = 0; j < n && !seen; j++) {
+				seen = out[j] == other[i];
+			}
+			if (!seen) {
+				out[n++] = other[i];
+			}
+		}
+	}
+	return n;
 }
 
 /* --repeat: a held key runs its binding again, at the keyboard's repeat rate */
@@ -375,10 +422,15 @@ static void keyboard_handle_key(struct wl_listener *listener, void *data) {
 		for (int i = 0; i < nsyms && !handled; i++) {
 			handled = handle_builtin_binding(server, mods, syms[i]) ||
 				(switching && switcher_key(server, syms[i])) ||
-				(server->locked ? handle_locked_binding(server, mods, syms[i]) :
-					server->register_pending ?
-					layout_register_key(server, syms[i]) :
-					handle_binding(server, mods, syms[i]));
+				(!server->locked && server->register_pending &&
+					layout_register_key(server, syms[i]));
+		}
+		if (!handled && (server->locked || !server->register_pending)) {
+			xkb_keysym_t cands[16];
+			size_t n = key_candidates(keyboard->wlr_keyboard->xkb_state, keycode, syms,
+				nsyms, cands, LENGTH(cands));
+			handled = server->locked ? handle_locked_binding(server, mods, cands, n) :
+				handle_binding(server, mods, cands, n);
 		}
 		if (switching && server->switcher_active) {
 			/* another binding ran: the switcher gives up; other keys are

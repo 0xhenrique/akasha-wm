@@ -3,6 +3,8 @@
  * so modifiers and shifted keys arrive as real key events.
  *   akasha-test-vkbd type:TEXT key:NAME down:NAME up:NAME ...
  *   wait:SECS keeps the keyboard plugged in that long (a keyboard for the whole test)
+ *   group:N switches to the keymap's layout N (0 first), like a layout toggle
+ * AKASHA_VKBD_LAYOUT=us,ru gives it several layouts; keys are found in the first.
  */
 #define _GNU_SOURCE
 #include <stdbool.h>
@@ -109,7 +111,8 @@ int main(int argc, char *argv[]) {
 		return 1;
 	}
 	struct xkb_context *ctx = xkb_context_new(XKB_CONTEXT_NO_FLAGS);
-	struct xkb_rule_names names = { .layout = "us" };
+	const char *layout = getenv("AKASHA_VKBD_LAYOUT");
+	struct xkb_rule_names names = { .layout = layout && *layout ? layout : "us" };
 	keymap = xkb_keymap_new_from_names(ctx, &names, XKB_KEYMAP_COMPILE_NO_FLAGS);
 	state = xkb_state_new(keymap);
 	char *text = xkb_keymap_get_as_string(keymap, XKB_KEYMAP_FORMAT_TEXT_V1);
@@ -133,6 +136,19 @@ int main(int argc, char *argv[]) {
 		*val++ = '\0';
 		if (strcmp(arg, "wait") == 0) {
 			usleep(atof(val) * 1e6);
+			continue;
+		}
+		if (strcmp(arg, "group") == 0) {
+			xkb_state_update_mask(state,
+				xkb_state_serialize_mods(state, XKB_STATE_MODS_DEPRESSED),
+				xkb_state_serialize_mods(state, XKB_STATE_MODS_LATCHED),
+				xkb_state_serialize_mods(state, XKB_STATE_MODS_LOCKED), 0, 0, atoi(val));
+			zwp_virtual_keyboard_v1_modifiers(kbd,
+				xkb_state_serialize_mods(state, XKB_STATE_MODS_DEPRESSED),
+				xkb_state_serialize_mods(state, XKB_STATE_MODS_LATCHED),
+				xkb_state_serialize_mods(state, XKB_STATE_MODS_LOCKED),
+				xkb_state_serialize_layout(state, XKB_STATE_LAYOUT_EFFECTIVE));
+			wl_display_roundtrip(display);
 			continue;
 		}
 		if (strcmp(arg, "type") == 0) {
