@@ -104,6 +104,7 @@ void view_place(struct akasha_view *view, int x, int y, int w, int h) {
 }
 
 static void view_set_activated(struct akasha_view *view, bool activated) {
+	toplevel_set_activated(view, activated);
 	switch (view->type) {
 	case VIEW_XDG:
 		wlr_xdg_toplevel_set_activated(view->xdg_toplevel, activated);
@@ -596,6 +597,7 @@ void arrange(struct akasha_server *server) {
 	idle_inhibit_update(server);
 	borders_update(server);
 	input_cursor_refresh(server);
+	toplevels_sync(server);
 }
 void focus_view(struct akasha_server *server, struct akasha_view *view) {
 	struct wlr_seat *seat = server->seat;

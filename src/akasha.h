@@ -133,6 +133,7 @@ struct akasha_server {
 	struct wlr_allocator *allocator;
 	struct wlr_ext_foreign_toplevel_list_v1 *foreign_toplevels;
 	struct wl_listener capture_request;
+	struct wlr_foreign_toplevel_manager_v1 *wlr_toplevels; /* taskbars: waybar, polybar... */
 	struct wlr_security_context_manager_v1 *security_context; /* sandbox.c */
 	struct wl_listener security_context_commit;
 	struct wlr_compositor *compositor;
@@ -366,6 +367,8 @@ struct akasha_view {
 	struct wlr_scene_tree *scene_tree;
 	struct wlr_xdg_toplevel_decoration_v1 *decoration;
 	struct wlr_ext_foreign_toplevel_handle_v1 *toplevel; /* in the toplevel list (toplevels.c) */
+	struct wlr_foreign_toplevel_handle_v1 *wlr_toplevel; /* the same for taskbars (toplevels.c) */
+	struct wl_listener wlr_toplevel_activate, wlr_toplevel_close, wlr_toplevel_fullscreen;
 	struct wlr_scene *capture_scene; /* its surfaces alone, for capturing it */
 	struct wlr_ext_image_capture_source_v1 *capture_source;
 
@@ -638,6 +641,8 @@ void toplevel_add(struct akasha_view *view);
 void toplevel_update(struct akasha_view *view);
 void toplevel_remove(struct akasha_view *view);
 const char *toplevel_identifier(struct akasha_view *view);
+void toplevel_set_activated(struct akasha_view *view, bool activated);
+void toplevels_sync(struct akasha_server *server);
 
 /* sandbox.c */
 void sandbox_init(struct akasha_server *server);

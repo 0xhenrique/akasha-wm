@@ -11,6 +11,7 @@ test_protocol_xml = {
 	'idle-inhibit-unstable-v1': wl_protocol_dir / 'unstable/idle-inhibit/idle-inhibit-unstable-v1.xml',
 	'ext-idle-notify-v1': wl_protocol_dir / 'staging/ext-idle-notify/ext-idle-notify-v1.xml',
 	'security-context-v1': wl_protocol_dir / 'staging/security-context/security-context-v1.xml',
+	'wlr-foreign-toplevel-management-unstable-v1': meson.project_source_root() / 'protocol/wlr-foreign-toplevel-management-unstable-v1.xml',
 }
 test_protocol_src = []
 foreach name, xml : test_protocol_xml
@@ -40,6 +41,7 @@ test_clients = {
 	'akasha-test-capture': [['clients/capture.c'], []],
 	'akasha-test-fuzz': [['clients/fuzz.c'], []],
 	'akasha-test-sandbox': [['clients/sandbox.c'], []],
+	'akasha-test-taskbar': [['clients/taskbar.c'], []],
 	'akasha-test-status': [['clients/status.c', '../src/status.c'], [dependency('dl', required: false)]],
 }
 if have_xwayland
@@ -61,7 +63,7 @@ test_env = {
 	'HAVE_XWAYLAND': have_xwayland.to_string(),
 }
 runner = find_program('run.sh')
-foreach t : ['ipc', 'buffers', 'xwayland', 'panes', 'overlay', 'dnd', 'shelf', 'lock', 'outputs', 'supervise', 'xwayland-eager', 'constraints', 'names', 'decorations', 'lockdrag', 'popups', 'input', 'power', 'layers', 'fullscreen', 'launch', 'suspended', 'idle', 'unplug', 'reparent', 'dialogs', 'config', 'release', 'shelfhang', 'kill', 'cursor', 'layerpopups', 'rules', 'mx', 'chords', 'winner', 'registers', 'otherpane', 'ibuffer', 'dedicated', 'launcher', 'status', 'shelfsearch', 'shelflock', 'capture', 'overlayhang', 'fuzz', 'sandbox', 'hostgone', 'slots', 'shelfscroll', 'shelfimage', 'move', 'fade', 'volume', 'unbind', 'hotreload', 'shelfbudget', 'wallpaper', 'backdrop', 'switcher', 'terminal', 'icons', 'theme', 'thumbs']
+foreach t : ['ipc', 'buffers', 'xwayland', 'panes', 'overlay', 'dnd', 'shelf', 'lock', 'outputs', 'supervise', 'xwayland-eager', 'constraints', 'names', 'decorations', 'lockdrag', 'popups', 'input', 'power', 'layers', 'fullscreen', 'launch', 'suspended', 'idle', 'unplug', 'reparent', 'dialogs', 'config', 'release', 'shelfhang', 'kill', 'cursor', 'layerpopups', 'rules', 'mx', 'chords', 'winner', 'registers', 'otherpane', 'ibuffer', 'dedicated', 'launcher', 'status', 'shelfsearch', 'shelflock', 'capture', 'overlayhang', 'fuzz', 'sandbox', 'hostgone', 'slots', 'shelfscroll', 'shelfimage', 'move', 'fade', 'volume', 'unbind', 'hotreload', 'shelfbudget', 'wallpaper', 'backdrop', 'switcher', 'terminal', 'icons', 'theme', 'thumbs', 'taskbar']
 	test(t, runner,
 		args: [t] + ({'outputs': ['3'], 'power': ['2'], 'backdrop': ['2']}.get(t, [])),
 		env: test_env,
