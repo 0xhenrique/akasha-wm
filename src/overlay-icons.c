@@ -348,13 +348,13 @@ static bool icon_find(const char *icon, int size, int scale, char *out, size_t o
 	return false;
 }
 
-/* A square ARGB picture of px pixels, the image fitted inside */
-static cairo_surface_t *fit(cairo_surface_t *image, double w, double h, int px,
+/* A bw x bh ARGB picture, the image fitted inside it, centred */
+static cairo_surface_t *fit_box(cairo_surface_t *image, double w, double h, int bw, int bh,
 		void (*paint)(cairo_t *cr, void *data), void *data) {
-	cairo_surface_t *out = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, px, px);
+	cairo_surface_t *out = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, bw, bh);
 	cairo_t *cr = cairo_create(out);
-	double s = w > 0 && h > 0 ? fmin(px / w, px / h) : 1;
-	cairo_translate(cr, (px - w * s) / 2, (px - h * s) / 2);
+	double s = w > 0 && h > 0 ? fmin(bw / w, bh / h) : 1;
+	cairo_translate(cr, (bw - w * s) / 2, (bh - h * s) / 2);
 	cairo_scale(cr, s, s);
 	if (image) {
 		cairo_set_source_surface(cr, image, 0, 0);
@@ -365,6 +365,12 @@ static cairo_surface_t *fit(cairo_surface_t *image, double w, double h, int px,
 	}
 	cairo_destroy(cr);
 	return out;
+}
+
+/* A square ARGB picture of px pixels, the image fitted inside */
+static cairo_surface_t *fit(cairo_surface_t *image, double w, double h, int px,
+		void (*paint)(cairo_t *cr, void *data), void *data) {
+	return fit_box(image, w, h, px, px, paint, data);
 }
 
 #ifdef HAVE_RSVG
@@ -400,22 +406,8 @@ static cairo_surface_t *pixbuf_surface(GdkPixbuf *pb) {
 	cairo_surface_mark_dirty(s);
 	return s;
 }
+#endif
 
-/* A picture from memory (shelf items), any format gdk-pixbuf knows */
-cairo_surface_t *image_decode(const void *data, size_t len) {
-	GdkPixbufLoader *loader = gdk_pixbuf_loader_new();
-	cairo_surface_t *s = NULL;
-	if (gdk_pixbuf_loader_write(loader, data, len, NULL) &&
-			gdk_pixbuf_loader_close(loader, NULL)) {
-		GdkPixbuf *pb = gdk_pixbuf_loader_get_pixbuf(loader);
-		s = pb ? pixbuf_surface(pb) : NULL;
-	} else {
-		gdk_pixbuf_loader_close(loader, NULL);
-	}
-	g_object_unref(loader);
-	return s;
-}
-#else
 struct png_reader {
 	const unsigned char *data;
 	size_t len, off;
@@ -431,17 +423,44 @@ static cairo_status_t png_read(void *closure, unsigned char *out, unsigned int l
 	return CAIRO_STATUS_SUCCESS;
 }
 
-/* A picture from memory (shelf items): PNG only, without gdk-pixbuf */
-cairo_surface_t *image_decode(const void *data, size_t len) {
-	struct png_reader r = { data, len, 0 };
-	cairo_surface_t *s = cairo_image_surface_create_from_png_stream(png_read, &r);
-	if (cairo_surface_status(s) != CAIRO_STATUS_SUCCESS) {
-		cairo_surface_destroy(s);
+/*
+ * A shelf picture made small: bw x bh pixels, the image fitted inside. PNG
+ * through cairo; jpeg, webp, gif, bmp through gdk-pixbuf (with librsvg),
+ * told the type rather than guessing it. NULL if it can't be read.
+ */
+cairo_surface_t *image_thumbnail(const char *mime, const void *data, size_t len, int bw, int bh) {
+	cairo_surface_t *image = NULL;
+	if (strcmp(mime, "image/png") == 0) {
+		struct png_reader r = { data, len, 0 };
+		image = cairo_image_surface_create_from_png_stream(png_read, &r);
+		if (cairo_surface_status(image) != CAIRO_STATUS_SUCCESS) {
+			cairo_surface_destroy(image);
+			image = NULL;
+		}
+	}
+#ifdef HAVE_RSVG
+	else {
+		GdkPixbufLoader *loader = gdk_pixbuf_loader_new_with_mime_type(mime, NULL);
+		if (loader && gdk_pixbuf_loader_write(loader, data, len, NULL) &&
+				gdk_pixbuf_loader_close(loader, NULL)) {
+			GdkPixbuf *pb = gdk_pixbuf_loader_get_pixbuf(loader);
+			image = pb ? pixbuf_surface(pb) : NULL;
+		} else if (loader) {
+			gdk_pixbuf_loader_close(loader, NULL);
+		}
+		if (loader) {
+			g_object_unref(loader);
+		}
+	}
+#endif
+	if (!image) {
 		return NULL;
 	}
-	return s;
+	cairo_surface_t *out = fit_box(image, cairo_image_surface_get_width(image),
+		cairo_image_surface_get_height(image), bw, bh, NULL, NULL);
+	cairo_surface_destroy(image);
+	return out;
 }
-#endif
 
 /* PNG through cairo (no MIME sniffing, no loaders), SVG through librsvg,
  * anything else (XPM...) through gdk-pixbuf */

@@ -24,6 +24,8 @@
 #define ROWS_MAX 64
 #define SCROLLBAR_W 6
 #define ICON_SIZE 32 /* app icons in the rows */
+#define THUMB_W 48 /* shelf pictures */
+#define THUMB_H 32
 
 struct buffer {
 	struct wl_buffer *wl;
@@ -41,6 +43,8 @@ struct item {
 	char label[160];
 	char *file; /* the data written out to the cache (overlay-shelf.c), or NULL */
 	bool mapped; /* data is a mapping of file, not malloc'd */
+	cairo_surface_t *thumb; /* a picture's thumbnail, made when first shown */
+	int thumb_scale;        /* the buffer scale it was made for; 0: not tried */
 };
 
 /* An installed application, from its .desktop file (overlay-apps.c) */
@@ -237,7 +241,7 @@ void icons_set_theme(const char *name);
 cairo_surface_t *icon_get(struct overlay *o, const char *icon, int size, int scale);
 void icons_release(void);
 void icons_finish(void);
-cairo_surface_t *image_decode(const void *data, size_t len);
+cairo_surface_t *image_thumbnail(const char *mime, const void *data, size_t len, int bw, int bh);
 
 /* overlay-switcher.c */
 void switcher_show(struct overlay *o, const char *selected);
@@ -274,5 +278,7 @@ void shelf_finish(struct overlay *o);
 size_t shelf_view(struct overlay *o, size_t out[SHELF_MAX]);
 void shelf_budget_load(struct overlay *o);
 void shelf_clear_all(struct overlay *o);
+cairo_surface_t *shelf_thumb(struct overlay *o, size_t index, int scale);
+bool shelf_is_image(struct overlay *o, size_t index);
 
 #endif

@@ -2,6 +2,7 @@
  * akasha-test-clip: clipboard through ext-data-control.
  *   set TEXT        owns the clipboard until someone else copies
  *   mime TYPE DATA  the same, offering only TYPE (image/png...)
+ *   file TYPE PATH  the same with the bytes of a file (a real picture)
  *   get [TYPE]      prints the clipboard (text, or TYPE)
  *   mimes           prints the types the clipboard offers, one per line
  *   big N           like set, with N bytes of "a" (more than a pipe holds)
@@ -19,6 +20,7 @@
 static struct wl_seat *seat;
 static struct ext_data_control_manager_v1 *manager;
 static const char *text, *want = "text/plain;charset=utf-8";
+static size_t text_len;
 static bool done, has_want;
 static char offered[4096];
 static struct ext_data_control_offer_v1 *selection;
@@ -38,7 +40,7 @@ static void global_remove(void *d, struct wl_registry *r, uint32_t name) {
 static const struct wl_registry_listener registry_listener = { global, global_remove };
 
 static void source_send(void *d, struct ext_data_control_source_v1 *s, const char *mime, int32_t fd) {
-	if (write(fd, text, strlen(text)) < 0) {
+	if (write(fd, text, text_len) < 0) {
 		perror("write");
 	}
 	close(fd);
@@ -90,9 +92,10 @@ static const struct ext_data_control_device_v1_listener device_listener = {
 int main(int argc, char *argv[]) {
 	const char *cmd = argc > 1 ? argv[1] : "";
 	bool set = strcmp(cmd, "set") == 0, big = strcmp(cmd, "big") == 0;
-	bool typed = strcmp(cmd, "mime") == 0;
+	bool file = strcmp(cmd, "file") == 0;
+	bool typed = strcmp(cmd, "mime") == 0 || file;
 	if (argc < 2 || ((set || big) && argc < 3) || (typed && argc < 4)) {
-		fprintf(stderr, "usage: clip set TEXT | mime TYPE DATA | big N | get [TYPE] | mimes | hold\n");
+		fprintf(stderr, "usage: clip set TEXT | mime TYPE DATA | file TYPE PATH | big N | get [TYPE] | mimes | hold\n");
 		return 2;
 	}
 	struct wl_display *display = wl_display_connect(NULL);
@@ -117,6 +120,18 @@ int main(int argc, char *argv[]) {
 			text = buf;
 		} else {
 			text = argv[typed ? 3 : 2];
+		}
+		text_len = text ? strlen(text) : 0;
+		if (file) {
+			FILE *in = fopen(argv[3], "rb");
+			static char contents[1 << 20];
+			text_len = in ? fread(contents, 1, sizeof(contents), in) : 0;
+			if (!in) {
+				perror(argv[3]);
+				return 1;
+			}
+			fclose(in);
+			text = contents;
 		}
 		struct ext_data_control_source_v1 *source =
 			ext_data_control_manager_v1_create_data_source(manager);

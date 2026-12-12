@@ -455,6 +455,9 @@ static void item_free(struct item *item) {
 		free(item->data);
 	}
 	free(item->file);
+	if (item->thumb) {
+		cairo_surface_destroy(item->thumb);
+	}
 	memset(item, 0, sizeof(*item));
 }
 
@@ -989,4 +992,31 @@ void shelf_budget_load(struct overlay *o) {
 		free(lines[i]);
 	}
 	free(lines);
+}
+
+/* The thumbnail of a picture item (THUMB_W x THUMB_H, times the buffer
+ * scale), made the first time it's shown; NULL for other items, and for
+ * pictures that can't be read */
+cairo_surface_t *shelf_thumb(struct overlay *o, size_t index, int scale) {
+	struct item *item = &o->shelf[index];
+	if (!is_image(item->mime)) {
+		return NULL;
+	}
+	if (item->thumb_scale != scale) {
+		if (item->thumb) {
+			cairo_surface_destroy(item->thumb);
+		}
+		item->thumb = image_thumbnail(item->mime, item->data, item->len,
+			THUMB_W * scale, THUMB_H * scale);
+		item->thumb_scale = scale;
+		if (getenv("AKASHA_OVERLAY_TRACE")) {
+			fprintf(stderr, "akasha-overlay: thumbnail %s: %s\n", item->label,
+				item->thumb ? "made" : "cannot read");
+		}
+	}
+	return item->thumb;
+}
+
+bool shelf_is_image(struct overlay *o, size_t index) {
+	return is_image(o->shelf[index].mime);
 }

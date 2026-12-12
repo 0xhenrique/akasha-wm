@@ -380,7 +380,8 @@ void draw_buffer_row(cairo_t *cr, const char *name, const char *title, const cha
 		if (icon) {
 			double s = (double)icon_size / cairo_image_surface_get_width(icon);
 			cairo_save(cr);
-			cairo_translate(cr, x + pad, y + (h - icon_size) / 2.0);
+			double ih = cairo_image_surface_get_height(icon) * s; /* thumbnails are wider */
+			cairo_translate(cr, x + pad, y + (h - ih) / 2.0);
 			cairo_scale(cr, s, s);
 			cairo_set_source_surface(cr, icon, 0, 0);
 			cairo_paint(cr);
@@ -603,9 +604,19 @@ void render(struct overlay *o) {
 			cairo_fill(cr);
 		}
 		size_t sfirst = o->shelf_top;
+		/* a column for thumbnails when a picture is among the rows shown */
+		bool thumbs = false;
 		for (size_t i = sfirst; i < n_view && (int)(i - sfirst) < shelf_rows; i++) {
-			draw_row(cr, o->shelf[view[i]].label, NULL, o->column == 1 && i == o->shelf_sel,
-				sx, sy, row_w, row_h);
+			thumbs |= shelf_is_image(o, view[i]);
+		}
+		for (size_t i = sfirst; i < n_view && (int)(i - sfirst) < shelf_rows; i++) {
+			bool sel = o->column == 1 && i == o->shelf_sel;
+			if (thumbs) {
+				draw_buffer_row(cr, o->shelf[view[i]].label, NULL, NULL, sel, sx, sy, row_w,
+					row_h, shelf_thumb(o, view[i], scale), THUMB_W);
+			} else {
+				draw_row(cr, o->shelf[view[i]].label, NULL, sel, sx, sy, row_w, row_h);
+			}
 			o->shelf_rects[o->n_shelf_rects++] = (struct rect){ sx, sy, row_w, row_h, view[i] };
 			sy += row_h;
 		}
