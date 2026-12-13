@@ -1,11 +1,12 @@
 /*
  * Fades (`fade on MS`): a buffer switch fades the new buffer in over the old
  * one's last frame, and the overlay fades in when it opens and out when it
- * closes. The last frame is a snapshot: scene buffers holding the same
- * wlr_buffers, which outlive the client's surface, take no input and go
- * when the fade ends. Fades are stepped just before each output frame, so a
- * frame shows where they are at that moment, not up to a timer step behind;
- * a timer keeps them going, and ending, when no frame comes.
+ * closes, sliding while it does with `slide DIR`. The last frame is a
+ * snapshot: scene buffers holding the same wlr_buffers, which outlive the
+ * client's surface, take no input and go when the fade ends. Fades are
+ * stepped just before each output frame, so a frame shows where they are at
+ * that moment, not up to a timer step behind; a timer keeps them going, and
+ * ending, when no frame comes.
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -23,8 +24,36 @@ struct fade {
 	char what[64]; /* for `akashactl fades` */
 	uint64_t start;
 	float alpha;
+	/* slide: NODE sits (DX, DY) times 1 - alpha away from where it rests,
+	 * so it comes in from there and goes out to there */
+	struct wlr_scene_node *slide;
+	int rest_x, rest_y, dx, dy;
 	struct wl_listener destroy;
 };
+
+static int round_px(float v) {
+	return (int)(v < 0 ? v - 0.5f : v + 0.5f);
+}
+
+static void slide_apply(struct fade *fade) {
+	if (fade->slide) {
+		float away = 1.0f - fade->alpha;
+		wlr_scene_node_set_position(fade->slide, fade->rest_x + round_px(fade->dx * away),
+			fade->rest_y + round_px(fade->dy * away));
+	}
+}
+
+static void fade_set_slide(struct fade *fade, struct wlr_scene_node *node, int dx, int dy) {
+	if (!fade || !node || (dx == 0 && dy == 0)) {
+		return;
+	}
+	fade->slide = node;
+	fade->rest_x = node->x;
+	fade->rest_y = node->y;
+	fade->dx = dx;
+	fade->dy = dy;
+	slide_apply(fade);
+}
 
 static bool no_input(struct wlr_scene_buffer *buffer, double *sx, double *sy) {
 	return false;
@@ -94,6 +123,8 @@ static void fade_end(struct fade *fade) {
 	}
 	float one = 1.0f;
 	wlr_scene_node_for_each_buffer(&fade->tree->node, set_opacity, &one);
+	fade->alpha = 1.0f;
+	slide_apply(fade); /* back where it rests */
 	fade_remove(fade);
 }
 
@@ -122,6 +153,7 @@ void fade_step(struct akasha_server *server) {
 		}
 		fade->alpha = fade->kind == FADE_OUT ? 1.0f - ease(t) : ease(t);
 		wlr_scene_node_for_each_buffer(&fade->tree->node, set_opacity, &fade->alpha);
+		slide_apply(fade);
 	}
 	if (!wl_list_empty(&server->fades)) {
 		wl_event_source_timer_update(server->fade_timer, FADE_STEP_MS);
@@ -197,7 +229,9 @@ void fade_switch(struct akasha_server *server, struct akasha_view *from,
 	}
 }
 
-void fade_in(struct akasha_server *server, struct wlr_scene_tree *tree, const char *what) {
+/* TREE fades in; with SLIDE, that node comes in from (DX, DY) away */
+void fade_in(struct akasha_server *server, struct wlr_scene_tree *tree, const char *what,
+		struct wlr_scene_node *slide, int dx, int dy) {
 	if (!fading(server)) {
 		return;
 	}
@@ -205,18 +239,26 @@ void fade_in(struct akasha_server *server, struct wlr_scene_tree *tree, const ch
 	if (running) {
 		fade_end(running);
 	}
-	fade_add(server, tree, FADE_IN, what);
+	fade_set_slide(fade_add(server, tree, FADE_IN, what), slide, dx, dy);
 }
 
-/* TREE is going away (a surface unmapping): its last frame fades out */
-void fade_out(struct akasha_server *server, struct wlr_scene_tree *tree, const char *what) {
+/* TREE is going away (a surface unmapping): its last frame fades out, and
+ * moves (DX, DY) away as it does */
+void fade_out(struct akasha_server *server, struct wlr_scene_tree *tree, const char *what,
+		int dx, int dy) {
 	if (!fading(server)) {
 		return;
 	}
 	struct fade *running = fade_of(server, tree);
-	float alpha = running ? running->alpha : 1.0f;
+	uint64_t now = now_msec();
+	uint64_t ms = server->config.fade_ms > 0 ? server->config.fade_ms : 1;
+	/* how far it had come in: 1 when it was all in */
+	uint64_t came = running ? now - running->start : ms;
+	if (came > ms) {
+		came = ms;
+	}
 	if (running) {
-		fade_end(running);
+		fade_end(running); /* the snapshot is taken where it rests */
 	}
 	struct wlr_scene_tree *old = snapshot(tree, true);
 	if (!old) {
@@ -224,9 +266,14 @@ void fade_out(struct akasha_server *server, struct wlr_scene_tree *tree, const c
 	}
 	wlr_scene_node_raise_to_top(&old->node);
 	struct fade *fade = fade_add(server, old, FADE_OUT, what);
-	if (fade && alpha < 1.0f) {
-		/* closed while still fading in: fade out from where it was */
-		fade->start -= (uint64_t)((1.0f - alpha) * server->config.fade_ms);
+	if (fade) {
+		/* closed while still fading in: go back out from where it was (the
+		 * easing is symmetric, so that is as far into the fade out) */
+		fade->start = now - (ms - came);
+		float t = (float)(ms - came) / ms;
+		fade->alpha = 1.0f - ease(t);
+		wlr_scene_node_for_each_buffer(&old->node, set_opacity, &fade->alpha);
+		fade_set_slide(fade, &old->node, dx, dy);
 	}
 }
 
@@ -234,7 +281,8 @@ static void count_buffer(struct wlr_scene_buffer *buffer, int sx, int sy, void *
 	(*(int *)data)++;
 }
 
-/* `akashactl fades`: what is fading now (kind, what, opacity, scene buffers), for tests */
+/* `akashactl fades`: what is fading now (kind, what, opacity, scene buffers, how
+ * far it is slid), for tests */
 void fade_list(struct akasha_server *server,
 		void (*row)(void *data, const char *const *fields, size_t n), void *data) {
 	struct fade *fade;
@@ -245,7 +293,10 @@ void fade_list(struct akasha_server *server,
 		wlr_scene_node_for_each_buffer(&fade->tree->node, count_buffer, &n);
 		char buffers[16];
 		snprintf(buffers, sizeof(buffers), "%d", n);
-		const char *f[] = { fade->what, alpha, buffers };
+		char offset[32];
+		snprintf(offset, sizeof(offset), "%d,%d", fade->slide ? fade->slide->x - fade->rest_x : 0,
+			fade->slide ? fade->slide->y - fade->rest_y : 0);
+		const char *f[] = { fade->what, alpha, buffers, offset };
 		row(data, f, LENGTH(f));
 	}
 }

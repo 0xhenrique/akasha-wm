@@ -813,6 +813,31 @@ static bool parse_line(struct akasha_server *server, struct akasha_config *c, ch
 		c->fade_ms = n;
 		return true;
 	}
+	if (strcmp(cmd, "slide") == 0) {
+		/* slide off|up|down|left|right [PX]: the way the overlay moves as it
+		 * opens (back the other way as it closes), while it fades */
+		static const struct { const char *name; int x, y; } dirs[] = {
+			{ "off", 0, 0 }, { "up", 0, 1 }, { "down", 0, -1 },
+			{ "left", 1, 0 }, { "right", -1, 0 },
+		};
+		char *px = rest + strcspn(rest, " \t");
+		if (*px) {
+			*px++ = '\0';
+			px += strspn(px, " \t");
+		}
+		int n = default_slide_px;
+		if (*px && !parse_int(px, 1, 2000, &n)) {
+			return false;
+		}
+		for (size_t i = 0; i < LENGTH(dirs); i++) {
+			if (strcmp(rest, dirs[i].name) == 0) {
+				c->slide_x = dirs[i].x * n;
+				c->slide_y = dirs[i].y * n;
+				return true;
+			}
+		}
+		return false;
+	}
 	if (strcmp(cmd, "shelf") == 0) {
 		/* shelf keep-on-lock | clear-on-lock | budget MB */
 		if (strncmp(rest, "budget", 6) == 0 && (rest[6] == ' ' || rest[6] == '\t')) {

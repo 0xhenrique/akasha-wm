@@ -22,6 +22,8 @@ const int repeat_delay = 600;
 /* fade on buffer switches and the overlay (`fade on 120` in the config) */
 const bool default_fade = false;
 const int default_fade_ms = 120;
+/* with fade on, the overlay also slides this far (`slide down 48`); off by default */
+const int default_slide_px = 48;
 
 /* draws the `wallpaper` config line (swaybg -i PATH -m MODE -c BACKGROUND) */
 const char *const wallpaper_command = "swaybg";

@@ -111,6 +111,7 @@ struct akasha_config {
 	bool wallpaper_behind_overlay; /* the overlay shows it instead of the buffers */
 	bool fade;   /* buffer switches and the overlay fade in and out... */
 	int fade_ms; /* ...over this long */
+	int slide_x, slide_y; /* the overlay opens from this offset and closes to it (slide), 0 0: off */
 	struct output_config *outputs;
 	size_t n_outputs;
 	struct input_config *inputs;
@@ -449,6 +450,7 @@ extern const bool default_wallpaper_behind_overlay;
 extern const int border_width;
 extern const bool default_fade;
 extern const int default_fade_ms;
+extern const int default_slide_px;
 extern const int default_shelf_budget_mb;
 extern const float border_color[4];
 extern const int repeat_rate;
@@ -621,8 +623,10 @@ void layers_output_gone(struct akasha_server *server, struct wlr_output *wo);
 /* fade.c */
 void fade_switch(struct akasha_server *server, struct akasha_view *from,
 	struct akasha_view *to);
-void fade_in(struct akasha_server *server, struct wlr_scene_tree *tree, const char *what);
-void fade_out(struct akasha_server *server, struct wlr_scene_tree *tree, const char *what);
+void fade_in(struct akasha_server *server, struct wlr_scene_tree *tree, const char *what,
+	struct wlr_scene_node *slide, int dx, int dy);
+void fade_out(struct akasha_server *server, struct wlr_scene_tree *tree, const char *what,
+	int dx, int dy);
 void fade_list(struct akasha_server *server, void (*row)(void *data, const char *const *fields, size_t n),
 	void *data);
 void fade_step(struct akasha_server *server);
