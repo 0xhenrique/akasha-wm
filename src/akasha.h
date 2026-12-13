@@ -619,6 +619,7 @@ void layer_init(struct akasha_server *server);
 void layer_finish(struct akasha_server *server);
 void layers_arrange(struct akasha_server *server);
 const char *layers_backdrop(struct akasha_server *server, int *raised);
+bool layers_backdrop_next(struct akasha_server *server);
 void layers_output_gone(struct akasha_server *server, struct wlr_output *wo);
 /* fade.c */
 void fade_switch(struct akasha_server *server, struct akasha_view *from,

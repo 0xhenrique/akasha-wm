@@ -31,7 +31,20 @@ static bool is_overlay(struct akasha_layer *l) {
 	return ns && strcmp(ns, "akasha-overlay") == 0;
 }
 
-/* The output the overlay is open on, when it shows the wallpaper there */
+/* a wallpaper (a background-layer surface: swaybg, any wallpaper client) is up on WO */
+static bool has_wallpaper(struct akasha_server *server, struct wlr_output *wo) {
+	struct akasha_layer *l;
+	wl_list_for_each(l, &server->layers, link) {
+		if (l->mapped && l->layer == ZWLR_LAYER_SHELL_V1_LAYER_BACKGROUND &&
+				l->layer_surface->output == wo) {
+			return true;
+		}
+	}
+	return false;
+}
+
+/* The output the overlay is open on, when it shows the wallpaper there.
+ * Without a wallpaper there's nothing to show: the buffers stay behind it. */
 static struct wlr_output *backdrop_output(struct akasha_server *server) {
 	if (!server->config.wallpaper_behind_overlay) {
 		return NULL;
@@ -39,18 +52,41 @@ static struct wlr_output *backdrop_output(struct akasha_server *server) {
 	struct akasha_layer *l;
 	wl_list_for_each(l, &server->layers, link) {
 		if (l->mapped && is_overlay(l)) {
-			return l->layer_surface->output;
+			struct wlr_output *wo = l->layer_surface->output;
+			return has_wallpaper(server, wo) ? wo : NULL;
 		}
 	}
 	return NULL;
 }
 
+/* where a layer surface that names no output goes: the focused pane's output */
+static struct akasha_output *default_output(struct akasha_server *server) {
+	if (server->focused_pane) {
+		return server->focused_pane->output;
+	}
+	if (wl_list_empty(&server->outputs)) {
+		return NULL;
+	}
+	struct akasha_output *first = wl_container_of(server->outputs.next, first, link);
+	return first;
+}
+
+/* An overlay opening now shows the wallpaper behind it (for the overlay: it
+ * draws its background-wallpaper colour then, else its background) */
+bool layers_backdrop_next(struct akasha_server *server) {
+	struct akasha_output *output = default_output(server);
+	return server->config.wallpaper_behind_overlay && output &&
+		has_wallpaper(server, output->wlr_output);
+}
+
 /*
  * `wallpaper behind-overlay on`: while the overlay is open, that output's
  * background-layer surfaces (swaybg, or any wallpaper client) and a rect of
- * the background colour are raised just below it, over buffers and bars.
- * Only moved in the scene: buffers stay as they are (not hidden, not
- * suspended), so they're back the moment the overlay goes.
+ * the background colour are raised just below it, over buffers and bars,
+ * if it has a wallpaper (the last one going takes the backdrop with it,
+ * the first one coming brings it). Only moved in the scene: buffers stay as
+ * they are (not hidden, not suspended), so they're back the moment the
+ * overlay goes.
  */
 static void backdrop_update(struct akasha_server *server) {
 	struct wlr_output *on = backdrop_output(server);
@@ -265,12 +301,11 @@ static void handle_new_surface(struct wl_listener *listener, void *data) {
 	struct wlr_layer_surface_v1 *ls = data;
 
 	if (!ls->output) {
-		if (wl_list_empty(&server->outputs)) {
+		struct akasha_output *target = default_output(server);
+		if (!target) {
 			wlr_layer_surface_v1_destroy(ls);
 			return;
 		}
-		struct akasha_output *target = server->focused_pane ? server->focused_pane->output :
-			wl_container_of(server->outputs.next, target, link);
 		ls->output = target->wlr_output;
 	}
 

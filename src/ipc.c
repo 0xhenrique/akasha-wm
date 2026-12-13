@@ -194,7 +194,8 @@ static void handle_command(struct ipc_client *client, char *line) {
 	if (strcmp(line, "wallpaper") == 0) {
 		/* image or none, mode, pid of swaybg (0: not running), behind-overlay
 		 * on|off, the output it's shown behind the overlay on (- if none) and
-		 * how many background surfaces are raised there */
+		 * how many background surfaces are raised there, and whether an
+		 * overlay opening now shows a wallpaper behind it (for its colour) */
 		char pid[16], raised[16];
 		snprintf(pid, sizeof(pid), "%d", (int)wallpaper_pid(server));
 		int n;
@@ -202,8 +203,9 @@ static void handle_command(struct ipc_client *client, char *line) {
 		snprintf(raised, sizeof(raised), "%d", n);
 		const struct akasha_config *c = &server->config;
 		const char *f[] = { c->wallpaper ? c->wallpaper : "none", c->wallpaper_mode, pid,
-			c->wallpaper_behind_overlay ? "on" : "off", on ? on : "-", raised };
-		client_send(client, f, 6);
+			c->wallpaper_behind_overlay ? "on" : "off", on ? on : "-", raised,
+			layers_backdrop_next(server) ? "yes" : "no" };
+		client_send(client, f, LENGTH(f));
 		reply_ok(client);
 		return;
 	}

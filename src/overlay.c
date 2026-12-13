@@ -699,10 +699,13 @@ static void clock_arm(struct overlay *o, bool on) {
 	timerfd_settime(o->clock_fd, 0, &spec, NULL);
 }
 
+static void wallpaper_load(struct overlay *o);
+
 static void show(struct overlay *o, bool commands, bool other) {
 	if (o->visible) {
 		return;
 	}
+	wallpaper_load(o); /* the colour to draw with: a wallpaper behind it or not */
 	o->query[0] = '\0';
 	o->column = 0;
 	o->shelf_sel = 0;
@@ -1317,19 +1320,26 @@ static const struct wl_registry_listener registry_listener = {
 
 /* Event stream */
 
-/* `wallpaper behind-overlay on`: akasha raises the wallpaper under the overlay */
+/* `wallpaper behind-overlay on`: akasha raises the wallpaper under the
+ * overlay, when the output has one; asked at each opening, as wallpapers
+ * come and go */
 static void wallpaper_load(struct overlay *o) {
 	char **lines = NULL;
 	size_t n = 0;
 	o->over_wallpaper = false;
 	if (ipc_request(o, "wallpaper", &lines, &n) && n == 1) {
-		/* image, mode, pid, behind-overlay, ... */
+		/* image, mode, pid, behind-overlay, output, raised, yes|no: an
+		 * overlay opening now shows the wallpaper */
 		char *field = lines[0];
-		for (int i = 0; i < 3 && field; i++) {
+		for (int i = 0; i < 6 && field; i++) {
 			field = strchr(field, '\t');
 			field = field ? field + 1 : NULL;
 		}
-		o->over_wallpaper = field && strncmp(field, "on\t", 3) == 0;
+		o->over_wallpaper = field && strcmp(field, "yes") == 0;
+	}
+	if (getenv("AKASHA_OVERLAY_TRACE")) {
+		fprintf(stderr, "akasha-overlay: over the wallpaper: %s\n",
+			o->over_wallpaper ? "yes" : "no");
 	}
 	for (size_t i = 0; i < n; i++) {
 		free(lines[i]);
