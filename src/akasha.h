@@ -625,6 +625,7 @@ void fade_in(struct akasha_server *server, struct wlr_scene_tree *tree, const ch
 void fade_out(struct akasha_server *server, struct wlr_scene_tree *tree, const char *what);
 void fade_list(struct akasha_server *server, void (*row)(void *data, const char *const *fields, size_t n),
 	void *data);
+void fade_step(struct akasha_server *server);
 void fade_stop(struct akasha_server *server);
 void fade_finish(struct akasha_server *server);
 void layers_list(struct akasha_server *server,

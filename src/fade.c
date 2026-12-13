@@ -3,7 +3,9 @@
  * one's last frame, and the overlay fades in when it opens and out when it
  * closes. The last frame is a snapshot: scene buffers holding the same
  * wlr_buffers, which outlive the client's surface, take no input and go
- * when the fade ends. One timer steps every fade's opacity.
+ * when the fade ends. Fades are stepped just before each output frame, so a
+ * frame shows where they are at that moment, not up to a timer step behind;
+ * a timer keeps them going, and ending, when no frame comes.
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -105,8 +107,7 @@ static float ease(float t) {
 	return t * t * (3.0f - 2.0f * t);
 }
 
-static int fade_tick(void *data) {
-	struct akasha_server *server = data;
+void fade_step(struct akasha_server *server) {
 	uint64_t now = now_msec();
 	int ms = server->config.fade_ms > 0 ? server->config.fade_ms : 1;
 	struct fade *fade, *tmp;
@@ -125,6 +126,10 @@ static int fade_tick(void *data) {
 	if (!wl_list_empty(&server->fades)) {
 		wl_event_source_timer_update(server->fade_timer, FADE_STEP_MS);
 	}
+}
+
+static int fade_tick(void *data) {
+	fade_step(data);
 	return 0;
 }
 

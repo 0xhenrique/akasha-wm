@@ -13,6 +13,8 @@ static void handle_frame(struct wl_listener *listener, void *data) {
 	struct akasha_output *output = wl_container_of(listener, output, frame);
 	struct wlr_scene_output *scene_output = wlr_scene_get_scene_output(
 		output->server->scene, output->wlr_output);
+	/* fades where they are now, for this frame */
+	fade_step(output->server);
 	if (output->gamma_dirty) {
 		output->gamma_dirty = false;
 		struct wlr_output_state state;
